@@ -1,22 +1,23 @@
 
 # Локальный overlay к compose.tracking.yaml для ручного RESEARCH DAG.
-x-research-image: &research-image article-tracking-airflow-research:2.11.0
+x-research-image: &research-image article-tracking-airflow-research-staged:2.11.0
 
 services:
-  airflow-init:
+  airflow-scheduler:
     image: *research-image
     build:
+      context: ./docker/tracking
       dockerfile: Dockerfile.airflow-research
       additional_contexts:
         research_package: ${RESEARCH_ROOT:-../Graph-RAG-news-analytics-system-RESEARCH}
-  airflow-webserver:
-    image: *research-image
-  airflow-scheduler:
-    image: *research-image
+    cpus: ${RESEARCH_CPU_BUDGET:-4}
+    mem_limit: ${RESEARCH_MEMORY_LIMIT:-12g}
     environment:
       OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
       NEO4J_USER: ${NEO4J_USER:-neo4j}
       NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env.secrets}
+      RESEARCH_CPU_BUDGET: ${RESEARCH_CPU_BUDGET:-4}
+      SCV2_CHECKPOINT_DIR: /opt/research-work
     volumes:
       - ${RESEARCH_ROOT:-../Graph-RAG-news-analytics-system-RESEARCH}/src:/opt/research/src:ro
       - ${RESEARCH_ROOT:-../Graph-RAG-news-analytics-system-RESEARCH}/scripts:/opt/research/scripts:ro
@@ -37,9 +38,13 @@ services:
       - ${RESEARCH_SPACY_SITE:-../Graph-RAG-news-analytics-system-RESEARCH/.venv/Lib/site-packages}/en_core_web_sm:/opt/research-venv/lib/python3.11/site-packages/en_core_web_sm:ro
       - ${RESEARCH_SPACY_SITE:-../Graph-RAG-news-analytics-system-RESEARCH/.venv/Lib/site-packages}/en_core_web_sm-3.8.0.dist-info:/opt/research-venv/lib/python3.11/site-packages/en_core_web_sm-3.8.0.dist-info:ro
       - ${RESEARCH_E5_MODEL:-../embedding-models/intfloat__e5-small-v2}:/opt/embedding-models/intfloat__e5-small-v2:ro
+      - research_work:/opt/research-work
     networks: [tracking, research_bolt]
 
 networks:
   research_bolt:
     external: true
     name: article-analysis_backend
+
+volumes:
+  research_work:

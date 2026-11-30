@@ -13,6 +13,7 @@ from pathlib import Path
 from airflow import DAG
 from airflow.exceptions import AirflowFailException
 from airflow.operators.python import PythonOperator
+from airflow.utils.trigger_rule import TriggerRule
 from pendulum import datetime
 
 LOG = logging.getLogger(__name__)
@@ -30,6 +31,8 @@ STAGES = (
     "validation",
     "publish",
 )
+PHASES = STAGES[1:]
+RSS_LINE = re.compile(r"SCV2_RSS ([a-z_]+) ([0-9]{1,16})\s*")
 PROGRESS = re.compile(
     r"SCV2_PROGRESS ("
     + "|".join(STAGES)
@@ -63,11 +66,17 @@ METRICS = {
 
 
 def configuration(conf):
+    try:
+        cpu_budget = int(os.environ.get("RESEARCH_CPU_BUDGET", "4"))
+    except ValueError:
+        raise AirflowFailException("invalid_limits") from None
     defaults = {"count": 5, "workers": 2, "threads": 2, "max_pages": 20}
     if isinstance(conf, dict) and "corpus200_batch" in conf:
         batch = conf["corpus200_batch"]
         if set(conf) != {"corpus200_batch"} or type(batch) is not int or not 1 <= batch <= 4:
             raise AirflowFailException("invalid_scope")
+        if cpu_budget < 4:
+            raise AirflowFailException("invalid_limits")
         return {"corpus200_batch": batch, "count": 50, "workers": 2, "threads": 2}
     if not isinstance(conf, dict) or conf.keys() - (defaults.keys() | {"topics"}):
         raise AirflowFailException("invalid_scope")
@@ -78,6 +87,7 @@ def configuration(conf):
         or not 1 <= count <= pages * 50
         or not 1 <= workers <= 2
         or not 1 <= threads <= 64
+        or workers * threads > cpu_budget
         or not 1 <= pages
     ):
         raise AirflowFailException("invalid_limits")
@@ -92,7 +102,7 @@ def configuration(conf):
     return config | {"topics": sorted(topics)}
 
 
-def invoke(job, config):
+def invoke(job, config, phase):
     if not PYTHON.is_file():
         raise AirflowFailException("dependency_unavailable")
     args = [
@@ -106,6 +116,8 @@ def invoke(job, config):
         "8192",
         "--max-seconds",
         "21600",
+        "--phase",
+        phase,
     ]
     if "corpus200_batch" in config:
         args.extend(
@@ -123,6 +135,8 @@ def invoke(job, config):
             args.extend(("--" + name.replace("_", "-"), str(config[name])))
         args.extend(("--topics", *config["topics"]))
     env = {key: os.environ[key] for key in ENV_KEYS if key in os.environ}
+    if "SCV2_CHECKPOINT_DIR" in os.environ:
+        env["SCV2_CHECKPOINT_DIR"] = os.environ["SCV2_CHECKPOINT_DIR"]
     env.update(
         PYTHONPATH=str(RESEARCH / "src"),
         PYTHONUTF8="1",
@@ -132,6 +146,9 @@ def invoke(job, config):
         GIT_CONFIG_COUNT="1",
         GIT_CONFIG_KEY_0="safe.directory",
         GIT_CONFIG_VALUE_0=str(RESEARCH),
+        OMP_NUM_THREADS=str(config["threads"]),
+        MKL_NUM_THREADS=str(config["threads"]),
+        OPENBLAS_NUM_THREADS=str(config["threads"]),
     )
     failure = "increment_failed"
     last_bar = {}
@@ -169,6 +186,8 @@ def invoke(job, config):
                     if now - last_bar.get(label, float("-inf")) >= 10 or completed:
                         LOG.info("research progress %s %s", label, stats)
                         last_bar[label] = now
+                elif (match := RSS_LINE.fullmatch(line)) and match[1] == phase:
+                    LOG.info("research stage=%s sampled_peak_rss_bytes=%s", phase, match[2])
                 elif match := FAILURE_LINE.fullmatch(line):
                     code, stage, exception_type, rss, rss_limit, elapsed, time_limit = (
                         match.groups()
@@ -215,6 +234,7 @@ def invoke(job, config):
                     child.wait(timeout=20)
                 except subprocess.TimeoutExpired:
                     child.kill()
+                    child.wait()
 
 
 def read_report(job, filename):
@@ -277,46 +297,53 @@ def tracking(job, config, report, error, try_number):
     LOG.info("research stage=mlflow delivery=%s", status)
 
 
-def execute_increment(**context):
+def job_configuration(context):
     run = context["dag_run"]
     config = configuration(run.conf or {})
     batch = config.get("corpus200_batch")
     job_id = f"corpus200:production:v1:{batch}" if batch else context["run_id"]
-    job = sha256(job_id.encode("utf-8")).hexdigest()
-    LOG.info("research checkpoint=%s", job)
-    report, error = {}, "increment_failed"
+    return sha256(job_id.encode("utf-8")).hexdigest(), config
+
+
+def execute_phase(phase, **context):
+    job, config = job_configuration(context)
+    LOG.info("research stage=%s checkpoint=%s", phase, job)
     try:
-        invoke(job, config)
-        report = read_report(job, "result.json")
-        if report.get("status") != "complete":
-            raise ValueError("missing completion evidence")
-        error = "none"
-        counts = report["metrics"]
-        LOG.info(
-            "research complete generation=%s documents_new=%d documents_total=%d",
-            report["generation"],
-            counts["documents_new"],
-            counts["documents_total"],
-        )
-        return {"stage": "complete", "job": job, "documents_new": counts["documents_new"]}
+        invoke(job, config, phase)
     except AirflowFailException as exc:
         code = str(exc)
         error = code if code in FAILURES | {"dependency_unavailable"} else "increment_failed"
         raise AirflowFailException(error) from None
     except Exception:
-        raise AirflowFailException(error) from None
-    finally:
-        try:
-            if error != "none":
-                try:
-                    failed = read_report(job, "progress.json")
-                    if failed.get("status") == "failed":
-                        report = failed
-                except (ValueError, OSError):
-                    pass
-            tracking(job, config, report, error, context["ti"].try_number)
-        except Exception:
-            LOG.error("research tracking_event_failed")
+        raise AirflowFailException("increment_failed") from None
+
+
+def track_completion(**context):
+    job, config = job_configuration(context)
+    states = {ti.task_id: ti.state for ti in context["dag_run"].get_task_instances()}
+    succeeded = all(states.get(phase) == "success" for phase in PHASES)
+    report, error = {}, "increment_failed"
+    try:
+        if succeeded:
+            report = read_report(job, "result.json")
+            if report["status"] == "complete":
+                error = "none"
+        else:
+            report = read_report(job, "progress.json")
+            code = report.get("failure", {}).get("code")
+            if report["status"] == "failed" and code in FAILURES:
+                error = code
+            else:
+                report = {}
+    except (ValueError, OSError, KeyError, TypeError):
+        report = {}
+    try:
+        tracking(job, config, report, error, context["ti"].try_number)
+    except Exception:
+        LOG.error("research tracking_event_failed")
+    # Последняя задача с ALL_DONE сохраняет итоговый статус всего запуска.
+    if error != "none":
+        raise AirflowFailException(error)
 
 
 with DAG(
@@ -329,6 +356,19 @@ with DAG(
     default_args={"retries": 0, "execution_timeout": timedelta(hours=24)},
     tags=["research", "shared-concepts-v2"],
 ) as dag:
-    PythonOperator(
-        task_id="increment", python_callable=execute_increment, show_return_value_in_logs=False
+    phases = [
+        PythonOperator(
+            task_id=phase,
+            python_callable=execute_phase,
+            op_kwargs={"phase": phase},
+            show_return_value_in_logs=False,
+            do_xcom_push=False,
+        )
+        for phase in PHASES
+    ]
+    for previous, following in zip(phases[:-1], phases[1:], strict=True):
+        previous >> following
+    phases[-1] >> PythonOperator(
+        task_id="mlflow", python_callable=track_completion, trigger_rule=TriggerRule.ALL_DONE,
+        show_return_value_in_logs=False, do_xcom_push=False,
     )

@@ -14,7 +14,7 @@ $tracking = @('--env-file','.env','--env-file','.env.secrets','-f','compose.trac
 docker compose @main up -d --no-recreate --no-build neo4j neo4j-browser-proxy neo4j-bolt-proxy
 docker compose @tracking config --quiet
 # Если образы отсутствуют или менялись зависимости, сначала соберите их.
-# docker compose @tracking build airflow-init mlflow
+# docker compose @tracking build airflow-init airflow-scheduler mlflow
 docker compose @tracking up -d --no-build --wait --wait-timeout 180 airflow-webserver airflow-scheduler mlflow
 # Только для первичного создания экспериментов MLflow.
 # docker compose @tracking run --rm --no-deps mlflow-init
@@ -47,9 +47,11 @@ OpenAlex использует опубликованное поколение и
 
 ## Прогресс и восстановление
 
-- В **Grid → increment → Logs** видны checkpoint, этап, счётчики, скорость и ETA. В MLflow на `http://localhost:5000` откройте `data_expansion` с `dag_id=research_corpus_increment`. У пакетов есть параметр `research_corpus200_batch`. При временном сбое MLflow событие остаётся в outbox.
-- При сбое нажмите **Clear** для `increment` в исходном DAG run. Ключ пакета фиксирован по номеру, ключ OpenAlex — по Airflow run ID. Пакет продолжит сохранённые чекпоинты NER/RE/ER, E5 и каталога. После commit Neo4j и потери подтверждения повтор сверит граф и завершит обновление `CURRENT.json`.
-- Neo4j публикует поколение одной транзакцией с группами до 50 объектов. Допуск сериализованных изменений равен 384 MiB для фиксированных пакетов и 64 MiB для OpenAlex. Airflow задаёт лимиты этапов векторизации и каталога 8 GiB и 6 часов. При `append_budget` у OpenAlex уменьшите `count`. При сохранённом `PENDING.json` сначала возобновите исходный run.
+- В **Grid** выберите задачу `discovery`, `ner`, `re`, `er`, `embeddings`, `shared_concepts`, `validation`, `publish` или `mlflow`. Журналы вычислительных задач показывают ключ checkpoint, прогресс, скорость, ETA и выборочный peak RSS дочернего процесса с воркерами. В MLflow выберите `data_expansion` с `dag_id=research_corpus_increment`. У Corpus200 есть параметр `research_corpus200_batch`. При временном сбое MLflow событие остаётся в outbox.
+- При сбое нажмите **Clear** для упавшей задачи и её downstream-задач в исходном DAG run. Ключ пакета фиксирован по номеру, ключ OpenAlex — по Airflow run ID. После commit Neo4j и потери подтверждения повтор сверит граф и завершит обновление `CURRENT.json`.
+- Neo4j публикует поколение одной транзакцией с группами до 50 объектов. Допуск сериализованных изменений равен 384 MiB для фиксированных пакетов и 64 MiB для OpenAlex. Airflow задаёт лимиты этапов векторизации и каталога 8 GiB и 6 часов. Scheduler по умолчанию ограничен 4 CPU и 12 GiB через `RESEARCH_CPU_BUDGET` (целое число) и `RESEARCH_MEMORY_LIMIT`. Произведение `workers × threads` должно укладываться в бюджет CPU. При `append_budget` у OpenAlex уменьшите `count`. При сохранённом `PENDING.json` сначала возобновите исходный run.
+- Рабочий CC checkpoint и сегменты истории новых запусков размещаются в томе `research_work`. Зафиксируйте местоположение тома до возобновления. Финальные каталоги, payload и `CURRENT.json` хранятся в исходном каталоге артефактов. Init и webserver используют базовый Airflow. Scheduler с LocalExecutor получает отдельный образ с CPU ML-runtime и read-only монтированием моделей.
+- Перед обновлением дождитесь окончания старых задач `increment` и проверьте, что `PENDING.json` отсутствует. При откате используйте прежние ревизии обоих репозиториев для незавершённых запросов старой версии. Для чтения завершённых поколений новым runtime предусмотрена проверка совместимости точных версий исходников и зависимостей.
 
 ## Сверка Neo4j
 
