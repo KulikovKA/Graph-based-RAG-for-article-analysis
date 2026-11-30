@@ -18,8 +18,7 @@ from pendulum import datetime
 LOG = logging.getLogger(__name__)
 PYTHON = Path("/opt/research-venv/bin/python")
 RESEARCH = Path("/opt/research")
-OUTPUT = RESEARCH / "artifacts/relex_corpus100_shared_concepts_v2_no_similar_to"
-CORPUS200_OUTPUT = RESEARCH / "artifacts/corpus200_shared_concepts_v2"
+CORPUS200_OUTPUT = RESEARCH / "artifacts/corpus200_production_shared_concepts_v2"
 STAGES = (
     "preflight",
     "discovery",
@@ -45,7 +44,7 @@ FAILURE_LINE = re.compile(
 )
 TQDM_LINE = re.compile(
     r"(?:S1:[a-f0-9]{64} · E5|S1 · extract|EE S1|Append|Initialize EC|"
-    r"Changed CC comparisons|CC merge attempts)"
+    r"Changed CC comparisons|CC merge attempts|Corpus200|OpenAlex|ER|Neo4j atomic append)"
     r": [\d :.%/?a-zA-Z|<>\[\],#▏▎▍▌▋▊▉█-]{1,170}"
 )
 ENV_KEYS = ("PATH", "HOME", "LANG", "TZ", "NEO4J_USER", "NEO4J_PASSWORD", "OPENALEX_API_KEY")
@@ -103,6 +102,10 @@ def invoke(job, config):
         "--docker",
         "--job",
         job,
+        "--max-rss-mib",
+        "8192",
+        "--max-seconds",
+        "21600",
     ]
     if "corpus200_batch" in config:
         args.extend(
@@ -113,10 +116,6 @@ def invoke(job, config):
                 str(config["workers"]),
                 "--threads",
                 str(config["threads"]),
-                "--max-rss-mib",
-                "8192",
-                "--max-seconds",
-                "21600",
             )
         )
     else:
@@ -218,8 +217,8 @@ def invoke(job, config):
                     child.kill()
 
 
-def read_report(job, filename, *, output=OUTPUT):
-    path = output / "increments" / job / filename
+def read_report(job, filename):
+    path = CORPUS200_OUTPUT / "increments" / job / filename
     value = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict):
         raise ValueError("invalid research execution report")
@@ -282,14 +281,13 @@ def execute_increment(**context):
     run = context["dag_run"]
     config = configuration(run.conf or {})
     batch = config.get("corpus200_batch")
-    job_id = f"corpus200:v1:{batch}" if batch else context["run_id"]
+    job_id = f"corpus200:production:v1:{batch}" if batch else context["run_id"]
     job = sha256(job_id.encode("utf-8")).hexdigest()
-    report_location = {"output": CORPUS200_OUTPUT} if batch else {}
     LOG.info("research checkpoint=%s", job)
     report, error = {}, "increment_failed"
     try:
         invoke(job, config)
-        report = read_report(job, "result.json", **report_location)
+        report = read_report(job, "result.json")
         if report.get("status") != "complete":
             raise ValueError("missing completion evidence")
         error = "none"
@@ -311,7 +309,7 @@ def execute_increment(**context):
         try:
             if error != "none":
                 try:
-                    failed = read_report(job, "progress.json", **report_location)
+                    failed = read_report(job, "progress.json")
                     if failed.get("status") == "failed":
                         report = failed
                 except (ValueError, OSError):

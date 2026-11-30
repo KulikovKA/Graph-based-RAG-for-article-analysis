@@ -3,18 +3,6 @@
 x-research-image: &research-image article-tracking-airflow-research:2.11.0
 
 services:
-  corpus200-neo4j:
-    image: neo4j:2026.08.1-community
-    profiles: [corpus200]
-    environment:
-      NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env.secrets}
-      NEO4J_server_memory_heap_initial__size: 2G
-      NEO4J_server_memory_heap_max__size: 4G
-      NEO4J_server_memory_pagecache_size: 1G
-      NEO4J_dbms_memory_transaction_total_max: 2G
-    ports: ["127.0.0.1:27474:7474", "127.0.0.1:27687:7687"]
-    volumes: [corpus200_neo4j:/data]
-    networks: [tracking]
   airflow-init:
     image: *research-image
     build:
@@ -26,7 +14,7 @@ services:
   airflow-scheduler:
     image: *research-image
     environment:
-      OPENALEX_API_KEY: ${OPENALEX_API_KEY:?Set OPENALEX_API_KEY in .env.secrets}
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
       NEO4J_USER: ${NEO4J_USER:-neo4j}
       NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env.secrets}
     volumes:
@@ -55,6 +43,3 @@ networks:
   research_bolt:
     external: true
     name: article-analysis_backend
-
-volumes:
-  corpus200_neo4j:

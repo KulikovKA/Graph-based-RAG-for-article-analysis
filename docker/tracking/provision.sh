@@ -1,7 +1,11 @@
 #!/bin/sh
 set -eu
 export PGPASSWORD="$ADMIN_PASSWORD"
-psql -X -v ON_ERROR_STOP=1 --username="$ADMIN_USER" --host="$DB_HOST" --dbname="$DB_NAME" \
+# Ограничиваем ожидание TCP, блокировок DDL и завершения одноразового процесса.
+export PGCONNECT_TIMEOUT=5
+export PGOPTIONS='-c lock_timeout=5000 -c statement_timeout=30000'
+exec timeout --kill-after=5s 60s psql -X --single-transaction --file=- -v ON_ERROR_STOP=1 \
+    --username="$ADMIN_USER" --host="$DB_HOST" --dbname="$DB_NAME" \
     -v app_user="$APP_USER" -v admin_user="$ADMIN_USER" -v db_name="$DB_NAME" <<'SQL'
 \getenv app_password APP_PASSWORD
 SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD %L', :'app_user', :'app_password')

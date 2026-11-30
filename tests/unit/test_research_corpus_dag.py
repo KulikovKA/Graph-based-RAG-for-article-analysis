@@ -184,3 +184,30 @@ def test_tracking_validates_real_schema_and_replays_same_event(research_dag, mon
         {"research_errors": 1},
         {"stage": "failed", "error_code": "resource_budget"},
     )
+
+
+def test_frozen_and_openalex_reports_share_production_state(research_dag, monkeypatch, tmp_path):
+    monkeypatch.setattr(research_dag, "CORPUS200_OUTPUT", tmp_path)
+    monkeypatch.setattr(research_dag, "tracking", lambda *_: None)
+
+    def invoke(job, config):
+        report = {
+            "status": "complete",
+            "generation": "a" * 64,
+            "metrics": {"documents_new": config["count"], "documents_total": 200},
+        }
+        encoded = research_dag.json.dumps(report, separators=(",", ":"), sort_keys=True).encode()
+        report["checksum"] = research_dag.sha256(encoded).hexdigest()
+        dest = tmp_path / "increments" / job / "result.json"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(research_dag.json.dumps(report), encoding="utf-8")
+
+    monkeypatch.setattr(research_dag, "invoke", invoke)
+    context = {"run_id": "manual__fixture", "ti": SimpleNamespace(try_number=1)}
+    batch = SimpleNamespace(conf={"corpus200_batch": 4})
+    initial = research_dag.execute_increment(dag_run=batch, **context)
+    assert initial["job"] == research_dag.sha256(b"corpus200:production:v1:4").hexdigest()
+    assert research_dag.execute_increment(dag_run=batch, **context) == initial
+    extension = SimpleNamespace(conf={"count": 1, "topics": ["T42"]})
+    result = research_dag.execute_increment(dag_run=extension, **context)
+    assert result["documents_new"] == 1 and result["job"] != initial["job"]

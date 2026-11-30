@@ -47,7 +47,7 @@ services:
       POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:?Set AIRFLOW_DB_PASSWORD}
     volumes: [airflow_db:/var/lib/postgresql/data]
     healthcheck:
-      test: [CMD-SHELL, "pg_isready -U airflow -d airflow"]
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, airflow, -d, airflow]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -134,7 +134,7 @@ services:
       POSTGRES_PASSWORD: ${MLFLOW_DB_PASSWORD:?Set MLFLOW_DB_PASSWORD}
     volumes: [mlflow_db:/var/lib/postgresql/data]
     healthcheck:
-      test: [CMD-SHELL, "pg_isready -U mlflow -d mlflow"]
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, mlflow, -d, mlflow]
       interval: 10s
       timeout: 5s
       retries: 10
