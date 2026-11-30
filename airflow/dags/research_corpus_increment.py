@@ -29,8 +29,18 @@ STAGES = (
     "validation",
     "publish",
 )
-PROGRESS = re.compile(r"SCV2_PROGRESS (" + "|".join(STAGES) + r") ([0-9]{1,12}) ([0-9]{1,12})\s*")
-FAILURES = {"increment_failed", "append_budget", "neo4j_memory"}
+PROGRESS = re.compile(
+    r"SCV2_PROGRESS ("
+    + "|".join(STAGES)
+    + r") ([0-9]{1,12}) ([0-9]{1,12}) ([0-9.]+) ([0-9.]+) ([0-9.]+)\s*"
+)
+FAILURES = {"increment_failed", "append_budget", "neo4j_memory", "resource_budget"}
+FAILURE_LINE = re.compile(
+    r"SCV2_FAILURE code=([a-z_]+) stage=([a-z_]+) "
+    r"exception_type=([A-Za-z][A-Za-z0-9]{0,79})"
+    r"(?: rss_bytes=([0-9]{1,16}) rss_limit_bytes=([0-9]{1,16}))?"
+    r"(?: elapsed_seconds=([0-9.]+) time_limit_seconds=([0-9.]+))?\s*"
+)
 ENV_KEYS = ("PATH", "HOME", "LANG", "TZ", "NEO4J_USER", "NEO4J_PASSWORD", "OPENALEX_API_KEY")
 METRICS = {
     "pages": "openalex_pages",
@@ -99,7 +109,7 @@ def invoke(job, config):
         cwd=RESEARCH,
         env=env,
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.STDOUT,
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -108,9 +118,56 @@ def invoke(job, config):
             for line in child.stdout:
                 match = PROGRESS.fullmatch(line)
                 if match:
-                    LOG.info("research stage=%s progress=%s/%s", *match.groups())
-                elif line.startswith("SCV2_FAILURE ") and (code := line[13:].strip()) in FAILURES:
-                    failure = code
+                    stage, done, total, elapsed, rate, eta = match.groups()
+                    percent = f"{100 * int(done) / int(total):.1f}" if int(total) else "0.0"
+                    LOG.info(
+                        "research stage=%s progress=%s/%s percent=%s "
+                        "rate_per_second=%s elapsed_seconds=%s eta_seconds=%s",
+                        stage,
+                        done,
+                        total,
+                        percent,
+                        rate,
+                        elapsed,
+                        eta,
+                    )
+                elif match := FAILURE_LINE.fullmatch(line):
+                    code, stage, exception_type, rss, rss_limit, elapsed, time_limit = (
+                        match.groups()
+                    )
+                    if code in FAILURES:
+                        failure = code
+                        if rss is None:
+                            LOG.error(
+                                "research stage=%s failure_code=%s exception_type=%s",
+                                stage,
+                                code,
+                                exception_type,
+                            )
+                        else:
+                            if elapsed is None:
+                                LOG.error(
+                                    "research stage=%s failure_code=%s exception_type=%s "
+                                    "rss_bytes=%s rss_limit_bytes=%s",
+                                    stage,
+                                    code,
+                                    exception_type,
+                                    rss,
+                                    rss_limit,
+                                )
+                            else:
+                                LOG.error(
+                                    "research stage=%s failure_code=%s exception_type=%s "
+                                    "rss_bytes=%s "
+                                    "rss_limit_bytes=%s elapsed_seconds=%s time_limit_seconds=%s",
+                                    stage,
+                                    code,
+                                    exception_type,
+                                    rss,
+                                    rss_limit,
+                                    elapsed,
+                                    time_limit,
+                                )
             if child.wait() != 0:
                 raise AirflowFailException(failure)
         finally:

@@ -80,7 +80,7 @@ _ENUMS = {
         "quality_failed", "page_limit", "invalid_scope", "source_unavailable",
         "invalid_document", "revision_changed", "source_limit", "invalid_progress",
         "interval_page_limit",
-        "increment_failed", "append_budget", "neo4j_memory",
+        "increment_failed", "append_budget", "neo4j_memory", "resource_budget",
     },
     "qa_status": {"passed", "failed", "NOT_AVAILABLE"},
     "ack_status": {"passed", "failed", "NOT_AVAILABLE"},

@@ -81,9 +81,10 @@ def test_progress_follows_allowlist_and_failure_is_sanitized(
     class FailedProcess:
         stdout = iter(
             [
-                "SCV2_PROGRESS re 1 2\n",
+                "SCV2_PROGRESS re 1 2 3.000 0.333 9.000\n",
                 "runtime echoed SYNTHETIC_SOURCE_SECRET\n",
-                "SCV2_FAILURE neo4j_memory\n",
+                "SCV2_FAILURE code=resource_budget stage=embeddings "
+                "exception_type=ResourceBudgetExceeded rss_bytes=42 rss_limit_bytes=41\n",
             ]
         )
 
@@ -103,16 +104,20 @@ def test_progress_follows_allowlist_and_failure_is_sanitized(
         assert "SYNTHETIC_SOURCE_SECRET" not in str(args)
         assert kwargs["env"]["OPENALEX_API_KEY"] == "SYNTHETIC_SOURCE_SECRET"
         assert "AIRFLOW__CORE__FERNET_KEY" not in kwargs["env"]
-        assert kwargs["stderr"] == research_dag.subprocess.DEVNULL
+        assert kwargs["stderr"] == research_dag.subprocess.STDOUT
         return FailedProcess()
 
     monkeypatch.setattr(research_dag.subprocess, "Popen", spawn)
     with (
         caplog.at_level(logging.INFO),
-        pytest.raises(research_dag.AirflowFailException, match="neo4j_memory"),
+        pytest.raises(research_dag.AirflowFailException, match="resource_budget"),
     ):
         research_dag.invoke("a" * 64, research_dag.configuration({"topics": ["T42"]}))
-    assert "research stage=re progress=1/2" in caplog.text
+    assert "research stage=re progress=1/2 percent=50.0" in caplog.text
+    assert (
+        "failure_code=resource_budget exception_type=ResourceBudgetExceeded rss_bytes=42"
+        in caplog.text
+    )
     assert "SYNTHETIC" not in caplog.text
 
 
@@ -160,4 +165,10 @@ def test_tracking_validates_real_schema_and_replays_same_event(research_dag, mon
     assert metrics["research_embeddings_seconds"] == 0.5 and status == "FINISHED"
     assert not any(
         key.startswith("research_") for key in schema.missing_metrics("data_expansion", {})
+    )
+    schema.validate(
+        "data_expansion",
+        {"dag_id": "research_corpus_increment", "run_id": "a" * 64, "source": "openalex"},
+        {"research_errors": 1},
+        {"stage": "failed", "error_code": "resource_budget"},
     )
