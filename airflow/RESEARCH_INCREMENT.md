@@ -1,6 +1,57 @@
 
 # Ручное пополнение RESEARCH в Airflow
 
+## Corpus200 с пустого графа
+
+Используйте четыре отдельных запуска существующего DAG `research_corpus_increment`. Corpus200 использует выделенный `corpus200-neo4j`, том `corpus200_neo4j` и файлы поколений в `RESEARCH/artifacts/corpus200_shared_concepts_v2`. Начальный `CURRENT.json` появляется после проверки первой транзакции. Публикацию в выделенную базу выполняет только этот DAG.
+
+Поместите зафиксированный `documents.jsonl` в `RESEARCH/data/corpus200/`. Код проверяет SHA-256 по `config/corpus200_manifest.json`. На рабочем компьютере снимок уже подготовлен. Подготовьте доступные модели и монтируемые пути по основной инструкции ниже. Пересоберите образ Airflow с Git для записи provenance каталога, затем поднимите сервисы из PowerShell в корне MAIN.
+
+```powershell
+$tracking = @('--env-file', '.env.secrets', '-f', 'compose.tracking.yaml', '-f', 'compose.research-increment.yaml', '--profile', 'airflow', '--profile', 'mlflow', '--profile', 'corpus200')
+docker compose @tracking config --quiet
+docker compose @tracking build airflow-init
+docker compose @tracking up -d corpus200-neo4j airflow-webserver airflow-scheduler mlflow
+docker compose @tracking exec airflow-scheduler airflow dags list-import-errors
+```
+
+В Airflow на `http://localhost:8085` снимите паузу с `research_corpus_increment`. В **Trigger DAG with config** вводите по одному JSON. Дождитесь `success` и сверьте Neo4j перед следующим запуском.
+
+| Ожидаемый переход | JSON |
+| --- | --- |
+| 0 → 50 | `{"corpus200_batch":1}` |
+| 50 → 100 | `{"corpus200_batch":2}` |
+| 100 → 150 | `{"corpus200_batch":3}` |
+| 150 → 200 | `{"corpus200_batch":4}` |
+
+При сбое используйте **Clear** для `increment` в том же запуске. Ключ checkpoint фиксирован для каждого номера пакета. Прогресс и ресурсные ошибки появятся в **Logs**, метрики в MLflow `data_expansion` с параметром `research_corpus200_batch`. После четвёртого запуска верните DAG на паузу.
+
+В браузере выделенной Neo4j `http://localhost:27474` подключитесь к `bolt://localhost:27687`. Перед первым запуском сумма узлов и связей должна быть нулевой. После каждого запуска выполните запросы ниже. Подставьте в `$expected` соответственно 50, 100, 150 или 200. Сравните `generation` и `catalog_sha` с `generation` в `CURRENT.json` и хешем `catalog/catalog.json` активного поколения.
+
+```cypher
+:param expected => 50;
+:param ns => 'relex_corpus100_shared_concepts_v2';
+MATCH (d:RELEXDocument {namespace: $ns})
+RETURN count(d) AS documents, count(d) = $expected AS pass,
+       collect(d.document_id) AS document_ids;
+
+MATCH (d:RELEXDocument {namespace: $ns})
+WHERE d.scv2_generation IS NOT NULL
+RETURN count(*) AS anchors, collect(d.scv2_generation) AS generation,
+       collect(d.scv2_catalog_sha256) AS catalog_sha;
+
+MATCH ()-[r]->()
+RETURN type(r) AS edge_type, count(r) AS total ORDER BY edge_type;
+
+MATCH (d:RELEXDocument {namespace: $ns}) WHERE d.scv2_generation IS NOT NULL
+OPTIONAL MATCH ()-[m:HAS_SHARED_CONCEPT]->(c:RELEXConcept)
+WHERE coalesce(m.generation, '') <> d.scv2_generation
+   OR coalesce(c.generation, '') <> d.scv2_generation
+RETURN count(m) AS invalid_memberships;
+```
+
+Список `document_ids` должен совпасть с первыми `$expected` идентификаторами из manifest, `anchors` должен равняться 1, `invalid_memberships` — 0. Возможные типы рёбер `RELEX_MENTIONS`, `RELEX_REL` и `HAS_SHARED_CONCEPT`. Оператору нужны ресурсы для одновременной работы двух Neo4j и Airflow. Для Corpus200 задан лимит транзакций Neo4j 2 GiB, heap до 4 GiB, лимит пайплайна 8 GiB и допуск сериализованных изменений 384 MiB. Внутри транзакции не больше 50 объектов на запрос. Сверка по Corpus130 приблизительная и не заменяет измерение реальной транзакции.
+
 Контракт `APP-AIR-001 / RES-KG-001`. DAG `research_corpus_increment` работает на существующем Airflow 2.11.0 с `LocalExecutor` и MLflow `data_expansion`. Он регистрируется на паузе, без расписания, с одним активным запуском. Рабочий DAG `public_corpus_increment` сохраняет собственное расписание и настройки. [Контракт MAIN](../docs/specs/APP-AIR-001.md)
 
 DAG вызывает `scripts/research_corpus_increment.py` из RESEARCH. Скрипт продолжает опубликованный каталог Shared Concepts V2. Исходные документы, сущности, факты и упоминания старого поколения сохраняются. У anchor изменяются два служебных поля, необходимые для согласованного чтения поколения. Утверждённый профиль BFS, ранжирование, модельные пороги и namespace остаются прежними.

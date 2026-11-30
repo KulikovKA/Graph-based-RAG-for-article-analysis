@@ -16,4 +16,6 @@ RUN mkdir -p /opt/airflow/outbox && chown airflow:root /opt/airflow/outbox \
     && uv pip install --python /opt/research-venv/bin/python --no-deps --require-hashes \
         -r /opt/research-package/research-runtime-overrides.txt \
     && uv pip check --python /opt/research-venv/bin/python
+RUN apt-get update && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
 USER airflow

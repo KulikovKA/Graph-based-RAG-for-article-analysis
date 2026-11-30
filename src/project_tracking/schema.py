@@ -14,7 +14,7 @@ _PARAMS = {
         "dag_id", "run_id", "data_interval_start", "data_interval_end",
         "execution_timestamp", "source", "corpus_manifest_hash",
         "research_count", "research_workers", "research_threads", "research_max_pages",
-        "research_topics",
+        "research_topics", "research_corpus200_batch",
     },
     "retrieval_quality": _COMMON_PARAMS | {
         "retrieval_profile", "embedding_model", "embedding_revision", "entity_linking_config_hash",
@@ -89,7 +89,8 @@ _ENUMS = {
 }
 _TIMESTAMPS = {"data_interval_start", "data_interval_end", "execution_timestamp"}
 _RESEARCH_INTEGER_PARAMS = {
-    "research_count", "research_workers", "research_threads", "research_max_pages"
+    "research_count", "research_workers", "research_threads", "research_max_pages",
+    "research_corpus200_batch",
 }
 _INTEGER_PARAMS = {
     "schema_version", "bfs_depth", "bfs_limit", "seed", "top_k"

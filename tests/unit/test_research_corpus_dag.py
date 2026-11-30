@@ -69,6 +69,18 @@ def test_rejects_invalid_conf_before_subprocess(research_dag, conf):
         research_dag.configuration(conf)
 
 
+@pytest.mark.parametrize("batch", range(1, 5))
+def test_corpus200_config_has_fixed_batch_size(research_dag, batch):
+    assert research_dag.configuration({"corpus200_batch": batch}) == {
+        "corpus200_batch": batch,
+        "count": 50,
+        "workers": 2,
+        "threads": 2,
+    }
+    with pytest.raises(research_dag.AirflowFailException):
+        research_dag.configuration({"corpus200_batch": batch, "count": 49})
+
+
 def test_progress_follows_allowlist_and_failure_is_sanitized(
     research_dag, monkeypatch, caplog, tmp_path
 ):

@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import subprocess
+import time
 from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -18,6 +19,7 @@ LOG = logging.getLogger(__name__)
 PYTHON = Path("/opt/research-venv/bin/python")
 RESEARCH = Path("/opt/research")
 OUTPUT = RESEARCH / "artifacts/relex_corpus100_shared_concepts_v2_no_similar_to"
+CORPUS200_OUTPUT = RESEARCH / "artifacts/corpus200_shared_concepts_v2"
 STAGES = (
     "preflight",
     "discovery",
@@ -41,6 +43,11 @@ FAILURE_LINE = re.compile(
     r"(?: rss_bytes=([0-9]{1,16}) rss_limit_bytes=([0-9]{1,16}))?"
     r"(?: elapsed_seconds=([0-9.]+) time_limit_seconds=([0-9.]+))?\s*"
 )
+TQDM_LINE = re.compile(
+    r"(?:S1:[a-f0-9]{64} · E5|S1 · extract|EE S1|Append|Initialize EC|"
+    r"Changed CC comparisons|CC merge attempts)"
+    r": [\d :.%/?a-zA-Z|<>\[\],#▏▎▍▌▋▊▉█-]{1,170}"
+)
 ENV_KEYS = ("PATH", "HOME", "LANG", "TZ", "NEO4J_USER", "NEO4J_PASSWORD", "OPENALEX_API_KEY")
 METRICS = {
     "pages": "openalex_pages",
@@ -58,6 +65,11 @@ METRICS = {
 
 def configuration(conf):
     defaults = {"count": 5, "workers": 2, "threads": 2, "max_pages": 20}
+    if isinstance(conf, dict) and "corpus200_batch" in conf:
+        batch = conf["corpus200_batch"]
+        if set(conf) != {"corpus200_batch"} or type(batch) is not int or not 1 <= batch <= 4:
+            raise AirflowFailException("invalid_scope")
+        return {"corpus200_batch": batch, "count": 50, "workers": 2, "threads": 2}
     if not isinstance(conf, dict) or conf.keys() - (defaults.keys() | {"topics"}):
         raise AirflowFailException("invalid_scope")
     config = defaults | conf
@@ -92,9 +104,25 @@ def invoke(job, config):
         "--job",
         job,
     ]
-    for name in ("count", "workers", "threads", "max_pages"):
-        args.extend(("--" + name.replace("_", "-"), str(config[name])))
-    args.extend(("--topics", *config["topics"]))
+    if "corpus200_batch" in config:
+        args.extend(
+            (
+                "--corpus200-batch",
+                str(config["corpus200_batch"]),
+                "--workers",
+                str(config["workers"]),
+                "--threads",
+                str(config["threads"]),
+                "--max-rss-mib",
+                "8192",
+                "--max-seconds",
+                "21600",
+            )
+        )
+    else:
+        for name in ("count", "workers", "threads", "max_pages"):
+            args.extend(("--" + name.replace("_", "-"), str(config[name])))
+        args.extend(("--topics", *config["topics"]))
     env = {key: os.environ[key] for key in ENV_KEYS if key in os.environ}
     env.update(
         PYTHONPATH=str(RESEARCH / "src"),
@@ -102,8 +130,12 @@ def invoke(job, config):
         PYTHONUNBUFFERED="1",
         HF_HUB_OFFLINE="1",
         TRANSFORMERS_OFFLINE="1",
+        GIT_CONFIG_COUNT="1",
+        GIT_CONFIG_KEY_0="safe.directory",
+        GIT_CONFIG_VALUE_0=str(RESEARCH),
     )
     failure = "increment_failed"
+    last_bar = {}
     with subprocess.Popen(
         args,
         cwd=RESEARCH,
@@ -131,6 +163,13 @@ def invoke(job, config):
                         elapsed,
                         eta,
                     )
+                elif TQDM_LINE.fullmatch(line.rstrip()):
+                    label, stats = line.rstrip().split(": ", 1)
+                    now = time.monotonic()
+                    completed = stats.lstrip().startswith("100%")
+                    if now - last_bar.get(label, float("-inf")) >= 10 or completed:
+                        LOG.info("research progress %s %s", label, stats)
+                        last_bar[label] = now
                 elif match := FAILURE_LINE.fullmatch(line):
                     code, stage, exception_type, rss, rss_limit, elapsed, time_limit = (
                         match.groups()
@@ -179,8 +218,8 @@ def invoke(job, config):
                     child.kill()
 
 
-def read_report(job, filename):
-    path = OUTPUT / "increments" / job / filename
+def read_report(job, filename, *, output=OUTPUT):
+    path = output / "increments" / job / filename
     value = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict):
         raise ValueError("invalid research execution report")
@@ -204,9 +243,13 @@ def tracking(job, config, report, error, try_number):
         "research_count": config["count"],
         "research_workers": config["workers"],
         "research_threads": config["threads"],
-        "research_max_pages": config["max_pages"],
-        "research_topics": ",".join(config["topics"]),
     }
+    if "corpus200_batch" in config:
+        params["research_corpus200_batch"] = config["corpus200_batch"]
+    else:
+        params.update(
+            research_max_pages=config["max_pages"], research_topics=",".join(config["topics"])
+        )
     if policy:
         params["config_hash"] = sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest()
     if report.get("generation"):
@@ -238,12 +281,15 @@ def tracking(job, config, report, error, try_number):
 def execute_increment(**context):
     run = context["dag_run"]
     config = configuration(run.conf or {})
-    job = sha256(context["run_id"].encode("utf-8")).hexdigest()
+    batch = config.get("corpus200_batch")
+    job_id = f"corpus200:v1:{batch}" if batch else context["run_id"]
+    job = sha256(job_id.encode("utf-8")).hexdigest()
+    report_location = {"output": CORPUS200_OUTPUT} if batch else {}
     LOG.info("research checkpoint=%s", job)
     report, error = {}, "increment_failed"
     try:
         invoke(job, config)
-        report = read_report(job, "result.json")
+        report = read_report(job, "result.json", **report_location)
         if report.get("status") != "complete":
             raise ValueError("missing completion evidence")
         error = "none"
@@ -265,7 +311,7 @@ def execute_increment(**context):
         try:
             if error != "none":
                 try:
-                    failed = read_report(job, "progress.json")
+                    failed = read_report(job, "progress.json", **report_location)
                     if failed.get("status") == "failed":
                         report = failed
                 except (ValueError, OSError):
