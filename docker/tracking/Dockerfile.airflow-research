@@ -1,0 +1,19 @@
+
+# syntax=docker/dockerfile:1
+FROM apache/airflow:2.11.0-python3.11
+COPY --from=ghcr.io/astral-sh/uv:0.13.0 /uv /usr/local/bin/uv
+COPY --from=research_package pyproject.toml uv.lock /opt/research-package/
+COPY research-runtime-overrides.txt /opt/research-package/
+USER root
+ENV UV_PYTHON_INSTALL_DIR=/opt/research-python \
+    UV_PROJECT_ENVIRONMENT=/opt/research-venv \
+    UV_PYTHON_PREFERENCE=only-managed \
+    UV_NO_CACHE=1
+RUN mkdir -p /opt/airflow/outbox && chown airflow:root /opt/airflow/outbox \
+    && uv python install 3.11.9 \
+    && uv sync --project /opt/research-package --frozen --python 3.11.9 --no-install-project \
+        --extra ner-v2 --extra benchmark --extra relex --no-install-package en-core-web-sm \
+    && uv pip install --python /opt/research-venv/bin/python --no-deps --require-hashes \
+        -r /opt/research-package/research-runtime-overrides.txt \
+    && uv pip check --python /opt/research-venv/bin/python
+USER airflow

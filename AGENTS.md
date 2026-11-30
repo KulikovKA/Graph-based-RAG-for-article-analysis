@@ -117,6 +117,8 @@ For **every** subagent result, **before integration, commit, or push**:
 
 ## 6. Commits and Push — Authorized
 
+**Refresh Graphify after each task that changes this repository.** After verification, run `graphify update .` from the repository root if `graphify-out/graph.json` exists. Keep existing corpus exclusions and report a missing index or a failed update.
+
 The orchestrator is **explicitly authorized** to run `git add`, `git commit`, and `git push` within the user's requested work in this repository, subject to `task.md`, successful review, and checks. No extra user confirmation is necessary solely for a normal push **when the Codex environment already permits it**. These instructions do not bypass sandbox, network, or approval policies; use the environment's normal permission flow if required.
 
 - Create a separate meaningful **Russian-language** commit for each accepted unit of work; push to the designated current branch after sequential integration.

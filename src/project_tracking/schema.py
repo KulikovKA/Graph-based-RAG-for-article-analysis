@@ -13,6 +13,8 @@ _PARAMS = {
     "data_expansion": _COMMON_PARAMS | {
         "dag_id", "run_id", "data_interval_start", "data_interval_end",
         "execution_timestamp", "source", "corpus_manifest_hash",
+        "research_count", "research_workers", "research_threads", "research_max_pages",
+        "research_topics",
     },
     "retrieval_quality": _COMMON_PARAMS | {
         "retrieval_profile", "embedding_model", "embedding_revision", "entity_linking_config_hash",
@@ -23,6 +25,13 @@ _PARAMS = {
         "dataset_hash", "split", "snapshot_hash",
     },
 }
+_RESEARCH_METRICS = {
+    "research_documents_total", "research_entities_total", "research_relations_total",
+    "research_concepts_total", "research_memberships_total", "research_errors",
+} | {f"research_{stage}_seconds" for stage in (
+    "preflight", "discovery", "ner", "re", "er", "embeddings",
+    "shared_concepts", "validation", "publish",
+)}
 _METRICS = {
     "data_expansion": {
         "pages", "revisions", "epo_ops_pages", "epo_ops_revisions", "openalex_pages",
@@ -71,6 +80,7 @@ _ENUMS = {
         "quality_failed", "page_limit", "invalid_scope", "source_unavailable",
         "invalid_document", "revision_changed", "source_limit", "invalid_progress",
         "interval_page_limit",
+        "increment_failed", "append_budget", "neo4j_memory",
     },
     "qa_status": {"passed", "failed", "NOT_AVAILABLE"},
     "ack_status": {"passed", "failed", "NOT_AVAILABLE"},
@@ -78,7 +88,12 @@ _ENUMS = {
     "annotation_status": {"verified", "unverified", "none", "NOT_AVAILABLE"},
 }
 _TIMESTAMPS = {"data_interval_start", "data_interval_end", "execution_timestamp"}
-_INTEGER_PARAMS = {"schema_version", "bfs_depth", "bfs_limit", "seed", "top_k"}
+_RESEARCH_INTEGER_PARAMS = {
+    "research_count", "research_workers", "research_threads", "research_max_pages"
+}
+_INTEGER_PARAMS = {
+    "schema_version", "bfs_depth", "bfs_limit", "seed", "top_k"
+} | _RESEARCH_INTEGER_PARAMS
 _FRACTIONS = {
     "factual_gold_doc_recall_at_k", "all_required_docs_at_k", "mrr", "ndcg",
     "evidence_coverage", "groundedness", "factual_accuracy", "completeness",
@@ -101,11 +116,16 @@ def _check_param(key: str, value: object) -> None:
         if (
             type(value) is not int
             or value < 0
-            or (key in {"schema_version", "top_k"} and value == 0)
+            or (key in {"schema_version", "top_k"} | _RESEARCH_INTEGER_PARAMS and value == 0)
         ):
             raise ValueError(f"invalid {key}")
         if key == "schema_version" and value != 1:
             raise ValueError("unsupported schema_version")
+        return
+    if key == "research_topics":
+        pattern = r"T[0-9]{1,15}(?:,T[0-9]{1,15}){0,9}"
+        if not isinstance(value, str) or not re.fullmatch(pattern, value):
+            raise ValueError("invalid research_topics")
         return
     if not isinstance(value, str) or not value or len(value) > 128:
         raise ValueError(f"invalid {key}")
@@ -143,7 +163,10 @@ def validate(
     """Проверить агрегированные поля. Недоступные метрики не передаются как числа."""
     if experiment not in EXPERIMENTS:
         raise ValueError("unknown experiment")
-    for values, allowed in ((params, _PARAMS[experiment]), (metrics, _METRICS[experiment]),
+    allowed_metrics = _METRICS[experiment]
+    if experiment == "data_expansion":
+        allowed_metrics = allowed_metrics | _RESEARCH_METRICS
+    for values, allowed in ((params, _PARAMS[experiment]), (metrics, allowed_metrics),
                             (tags, _TAGS[experiment])):
         if not isinstance(values, dict) or not all(isinstance(key, str) for key in values):
             raise ValueError("invalid fields")
