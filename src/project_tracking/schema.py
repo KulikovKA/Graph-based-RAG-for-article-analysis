@@ -186,6 +186,19 @@ def validate(
             and params.get("dag_id") in {
                 "research_corpus500_random", "research_corpus500_balanced"}):
         allowed_metrics = allowed_metrics | _CORPUS500_GRAPH_METRICS
+    if (experiment == "data_expansion" and isinstance(params, dict)
+            and params.get("dag_id") == "research_corpus500_paired"):
+        allowed_params = allowed_params | {"seed"}
+        allowed_metrics = allowed_metrics | {
+            f"paired_{name}" for name in (
+                "source_count", "candidates", "attempted", "succeeded", "failed",
+                "http_attempts", "retries", "bytes_received", "pdf_bytes", "success_rate",
+                *(f"domain_{i}" for i in range(1, 5)),
+                *(f"candidate_domain_{i}" for i in range(1, 5)),
+                *(f"{stage}_seconds" for stage in (
+                    "prepare_sources", "refresh_links", "shuffle_candidates", "download_pdfs")),
+            )
+        }
     for values, allowed in ((params, allowed_params), (metrics, allowed_metrics),
                             (tags, _TAGS[experiment])):
         if not isinstance(values, dict) or not all(isinstance(key, str) for key in values):

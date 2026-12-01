@@ -12,7 +12,7 @@ ENV UV_PYTHON_INSTALL_DIR=/opt/research-python \
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv python install 3.11.9 \
     && uv sync --project /opt/research-package --frozen --python 3.11.9 --no-install-project \
-        --extra ner-v2 --extra benchmark --extra relex --no-install-package en-core-web-sm \
+        --extra ner-v2 --extra benchmark --extra relex --extra corpus500-paired --no-install-package en-core-web-sm \
     && uv pip install --python /opt/research-venv/bin/python --no-deps --require-hashes \
         -r /opt/research-package/research-runtime-overrides.txt \
     && uv pip check --python /opt/research-venv/bin/python
