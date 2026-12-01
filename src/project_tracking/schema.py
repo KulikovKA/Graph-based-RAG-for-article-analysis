@@ -38,6 +38,10 @@ _CORPUS500_METRICS = {"corpus500_candidates"} | {
     for metric in ("count", "squared_deviation", *(f"domain_{i}" for i in range(1, 5)))
 }
 _CORPUS500_PARAMS = {"corpus500_month", "seed"}
+_CORPUS500_GRAPH_METRICS = {"peak_rss_bytes", "cpu_seconds"} | {
+    f"research_{stage}_cpu_seconds" for stage in
+    ("ner", "re", "er", "embeddings", "shared_concepts", "validation", "publish")
+}
 _METRICS = {
     "data_expansion": {
         "pages", "revisions", "epo_ops_pages", "epo_ops_revisions", "openalex_pages",
@@ -174,9 +178,14 @@ def validate(
     allowed_metrics = _METRICS[experiment]
     if experiment == "data_expansion":
         allowed_metrics = allowed_metrics | _RESEARCH_METRICS
-    if experiment == "data_expansion" and isinstance(params, dict) and params.get("dag_id") == "research_corpus500":
+    if (experiment == "data_expansion" and isinstance(params, dict)
+            and params.get("dag_id") == "research_corpus500"):
         allowed_params = allowed_params | _CORPUS500_PARAMS
         allowed_metrics = allowed_metrics | _CORPUS500_METRICS
+    if (experiment == "data_expansion" and isinstance(params, dict)
+            and params.get("dag_id") in {
+                "research_corpus500_random", "research_corpus500_balanced"}):
+        allowed_metrics = allowed_metrics | _CORPUS500_GRAPH_METRICS
     for values, allowed in ((params, allowed_params), (metrics, allowed_metrics),
                             (tags, _TAGS[experiment])):
         if not isinstance(values, dict) or not all(isinstance(key, str) for key in values):

@@ -359,6 +359,7 @@ with DAG(
     phases = [
         PythonOperator(
             task_id=phase,
+            pool="default_pool" if phase == "discovery" else "research_corpus500_heavy",
             python_callable=execute_phase,
             op_kwargs={"phase": phase},
             show_return_value_in_logs=False,
