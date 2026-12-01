@@ -20,6 +20,7 @@ JSON UTF-8, даты ISO 8601 UTC, собственные IDs — UUID. Session 
 | `GET /api/v1/conversations/{id}/messages` | cursor, limit≤100 | paginated messages |
 | `POST /api/v1/conversations/{id}/messages` | `{content,expected_idea_version,source_run_id?,analyze:true}`; `Idempotency-Key` | 202 `{message_id,run_id,status_url,events_url}` |
 | `GET /api/v1/runs/{id}` | — | RunV1 |
+| `GET /api/v1/runs/{id}/shared-concepts` | session cookie владельца | 200 с закреплённым профилем Shared Concepts V2 и пятью путями максимум. 404 при отсутствии снимка |
 | `GET /api/v1/runs/{id}/events` | `Last-Event-ID?` | `text/event-stream` |
 | `POST /api/v1/runs/{id}/cancel` | CSRF header | 202 `{status,cancel_requested:true}`; уже terminal → 200 текущий status |
 | `GET /api/v1/runs/{id}/external-consent` | session cookie | 200 `{notice_version,granted}`, текущее состояние согласия владельца |

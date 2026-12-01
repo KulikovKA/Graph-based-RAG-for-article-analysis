@@ -12,7 +12,7 @@
 | RES-KG-001 | RESEARCH | P0 | — | ожидает |
 | RES-AGENT-001 | RESEARCH | P0 | — | ожидает |
 | INT-KG-001 | INTEGRATION | P0 | RES-KG-001 | ожидает |
-| INT-RET-001 | INTEGRATION | P0 | INT-KG-001 | ожидает |
+| INT-RET-001 | INTEGRATION | P0 | INT-KG-001 | в работе |
 | INT-GROQ-001 | INTEGRATION | P0 | — | в работе |
 | INT-LR-001 | INTEGRATION | P1 | — | ожидает |
 | CORPUS-001 | INTEGRATION | P0 | — | в работе |
@@ -138,6 +138,7 @@ G-TEST, G-EXTERNAL и G-FINAL задают приёмку, пока подгот
 
 ### INT-RET-001 — Linking, обход и ранжирование путей
 
+- **Перенос Shared Concepts V2 и перевод запросов.** [Спецификация](docs/specs/INT-RET-001.md) · [Инструкция и результаты проверки](docs/validation/INT-RET-001/README.md).
 - **Цель.** Дать обоим режимам общую поисковую цепочку, включая расширение графа от подтверждённых vector-hit revisions.
 - **Файлы.** `src/app/services/retrieval.py`, `src/app/services/rerank.py`, `src/app/services/evidence_pack.py`, доменные порты, Neo4j/Qdrant adapters, `tests/integration/test_retrieval.py`, `tests/unit/test_evidence_pack.py`.
 - **Приёмка и тесты.** Ограниченные seeds/hops/edges и coverage. Сохранить dense по чанкам, лексический канал и дедупликацию. Устаревший seed, навигационное ребро и некорректные offsets не дают доказательства. Сверить результаты по fixtures и проверить возврат к старому профилю на период миграции.
