@@ -1,6 +1,7 @@
 """Durable analysis queue, lease fencing, and verified result boundary."""
 
 import asyncio
+import hashlib
 import os
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -10,12 +11,16 @@ from uuid import uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi import HTTPException, Response
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.api.routes.runs import shared_concepts as read_shared_concepts
 from app.domain.contracts import AnswerV1, CoverageV1
-from app.domain.inference import InferenceCancelled, InferenceTimeout
-from app.domain.planner import IdeaV1, PlannerV1
+from app.domain.inference import InferenceCancelled, InferenceError, InferenceTimeout
+from app.domain.planner import IdeaV1, PlannerResult, PlannerV1
+from app.domain.shared_concepts import SharedConceptsResult
+from app.integrations.translation import TranslationService
 from app.services.analysis_run import (
     AnalysisRunConfig,
     AnalysisRunService,
@@ -24,14 +29,21 @@ from app.services.analysis_run import (
     TerminalJobFailure,
 )
 from app.services.analyst import Analyst, AnalystResult
+from app.services.auth import Principal
 from app.services.evidence_pack import EvidencePack, EvidencePackItem
 from app.services.idea_state import IdeaStateService
+from app.services.retrieval import CandidateRetrievalService
 from app.storage.jobs import JobRepository
 from app.storage.models import (
     AnalysisRun,
     Conversation,
+    DocumentRevision,
+    EvidenceChunk,
     IndexCatalog,
     IndexGeneration,
+    IndexMember,
+    Message,
+    SourceDocument,
     User,
 )
 from app.storage.repositories import OwnedRepository
@@ -150,6 +162,174 @@ def _fallback_fixture() -> tuple[Analyst, IdeaV1, EvidencePack, CoverageV1, Anal
     analyst = Analyst(cast(Any, object()), model_id="fixture", prompt="{schema_json}\n{input_json}")
     result = analyst._fallback(idea, pack, coverage, 1, ("INFERENCE_ERROR",))
     return analyst, idea, pack, coverage, result
+
+
+@postgres_only
+@pytest.mark.parametrize(
+    ("query", "translated", "mode"),
+    [
+        ("Why avoid TiO2?", "Why avoid TiO2?", "en"),
+        ("Почему не используют ТУ?", "Why is ТУ not used?", "ru"),
+        ("Почему не используют TiO2?", "Why is TiO2 not used?", "mixed"),
+        ("Почему не используют TiO2?", "Why is TiO2 used?", "invalid"),
+        ("Why avoid TiO2?", "Why avoid TiO2?", "unavailable"),
+    ],
+)
+def test_scv2_translation_before_search_and_private_snapshot(
+    engine, saved, query, translated, mode,
+) -> None:
+    owner, _conversation, generation, run_id = saved
+    original_quote = "The catalyst TiO2 was not used in the control."
+    digest = hashlib.sha256(original_quote.encode()).hexdigest()
+    document_id, revision_id = uuid4(), uuid4()
+    namespace = "relex_corpus100_shared_concepts_v2"
+    with Session(engine) as session, session.begin():
+        run = session.get(AnalysisRun, run_id)
+        assert run is not None
+        run.query = query
+        message = session.get(Message, run.message_id)
+        assert message is not None
+        message.content = query
+        index = session.get(IndexGeneration, generation)
+        assert index is not None
+        index.config_versions_json = {"qdrant": {"projection_version": "fixture-v1"}}
+        session.add(SourceDocument(
+            id=document_id, source="openalex", external_id="W1", kind="article",
+            title="Catalyst example", canonical_url="https://openalex.org/W1",
+        ))
+        session.flush()
+        session.add(DocumentRevision(
+            id=revision_id, document_id=document_id, content_hash="5" * 64,
+            normalized_json={"sections": [{"name": "abstract", "text": original_quote}]},
+        ))
+        session.flush()
+        session.add_all([
+            IndexMember(generation_id=generation, document_id=document_id, revision_id=revision_id),
+            EvidenceChunk(
+                revision_id=revision_id, section="abstract", ordinal=0, text=original_quote,
+                section_start=0, section_end=len(original_quote), language="en", hash=digest,
+            ),
+        ])
+
+    class Translation:
+        calls: list[tuple[str, bool]] = []
+
+        async def translate(self, text: str, *, protected_retry: bool) -> str:
+            self.calls.append((text, protected_retry))
+            return translated
+
+    class Search:
+        seen: list[str] = []
+
+        async def search(self, text: str) -> SharedConceptsResult:
+            self.seen.append(text)
+            if mode == "unavailable":
+                raise RuntimeError("fixture failure")
+            return SharedConceptsResult.model_validate({
+                "identity": {
+                    "namespace": namespace, "generation": "1" * 64,
+                    "catalog_sha256": "2" * 64, "graph_fingerprint": "3" * 64,
+                },
+                "truncated": False,
+                "paths": [{
+                    "path_id": "path-1", "rank": 1, "score": 1.0,
+                    "seed_key": f"{namespace}:e1",
+                    "node_keys": [f"{namespace}:e1", f"{namespace}:e2"],
+                    "document_ids": ["W1"],
+                    "edges": [{
+                        "key": f"{namespace}:r1", "kind": "RELEX_REL", "namespace": namespace,
+                        "source": f"{namespace}:e1", "target": f"{namespace}:e2",
+                        "relation_type": "USES", "traversed_reverse": False, "document_id": "W1",
+                    }],
+                    "evidence": [{
+                        "path_edge_key": f"{namespace}:r1", "source_triple_id": "t1",
+                        "source_head_id": "h1", "source_tail_id": "t2", "document_id": "W1",
+                        "revision_id": f"sha256:{digest}", "text_sha256": digest,
+                        "source_url": "https://openalex.org/W1", "title": "Catalyst example",
+                        "window_id": "w1", "start": 0, "end": len(original_quote),
+                        "text": original_quote,
+                    }],
+                }],
+            })
+
+    async def plan(**kwargs):
+        assert kwargs["message"] == query
+        return PlannerResult(_plan(feature="TiO2 catalyst"), 1)
+
+    async def embed(*, texts, **kwargs):
+        assert texts[0] == translated
+        return [[1.0] for _ in texts]
+
+    async def empty(**kwargs):
+        return []
+
+    async def one_hop(*args, **kwargs):
+        return []
+
+    async def rerank(search_query, texts, *args):
+        assert search_query == translated and original_quote in texts[0]
+        return [1.0 for _ in texts]
+
+    async def no_inference(**kwargs):
+        raise InferenceError("local fixture fallback")
+
+    sessions = sessionmaker(engine, expire_on_commit=False)
+    translator, shared = Translation(), Search()
+    qdrant = SimpleNamespace(spec=SimpleNamespace(
+        model_id="fixture", projection_version="fixture-v1",
+    ), query=empty)
+    retrieval = CandidateRetrievalService(
+        sessions, cast(Any, qdrant), SimpleNamespace(embed=embed),
+        cast(Any, SimpleNamespace(one_hop=one_hop)),
+        graph_namespace="fixture", graph_vocabulary_version="v1", shared_concepts=cast(Any, shared),
+    )
+    analyst = Analyst(
+        SimpleNamespace(complete_json=no_inference), model_id="fixture",
+        prompt="{schema_json}\n{input_json}",
+    )
+    service = AnalysisRunService(
+        sessions, cast(Any, SimpleNamespace(plan=plan, model_id="fixture")), retrieval, analyst,
+        rerank=rerank, token_counter=len, retrieval_config_hash="c" * 64,
+        analyst_tokenizer_version="fixture-v1", translation=TranslationService(translator),
+    )
+    assert asyncio.run(AnalysisWorker(sessions, service).run_once())
+    with sessions() as session:
+        run = session.get(AnalysisRun, run_id)
+        assert run is not None and run.query == query
+        if mode == "invalid":
+            assert run.status == "failed" and run.error_code == "TRANSLATION_VALIDATION_FAILED"
+            assert len(translator.calls) == 2 and shared.seen == []
+            assert run.evidence_snapshot_json is None
+            return
+        assert run.status == "completed", run.error_code
+        assert shared.seen == [translated]
+        assert translator.calls == ([(query, False)] if mode in {"ru", "mixed"} else [])
+        assert run.evidence_snapshot_json is not None and run.answer_presentation_json is not None
+        assert run.evidence_snapshot_json.get("search_query_en") == (
+            translated if query != translated else None
+        )
+        text = run.answer_presentation_json["text"]
+        expected = "Comparison results" if mode in {"en", "unavailable"} else "Результат"
+        assert text.startswith(expected)
+        if mode == "unavailable":
+            assert run.coverage_json["partial"]
+            assert "shared_concepts_v2" not in run.evidence_snapshot_json
+            return
+        assert original_quote in text
+        assert run.evidence_snapshot_json["candidate_count"] == 1
+        response = Response()
+        view = read_shared_concepts(run_id, Principal(owner, uuid4(), ""), session, response)
+        assert response.headers["Cache-Control"] == "no-store"
+        assert view.paths[0].evidence[0].text == original_quote
+        assert "search_query_en" not in view.model_dump()
+        path = view.paths[0]
+        stale = path.evidence[0].model_copy(update={"revision_id": f"sha256:{'4' * 64}"})
+        invalid_path = path.model_copy(update={"evidence": [stale]})
+        mismatched = view.model_copy(update={"paths": [invalid_path]})
+        assert not retrieval._match_shared_concept_windows(mismatched, generation).candidates
+        with pytest.raises(HTTPException) as error:
+            read_shared_concepts(run_id, Principal(uuid4(), uuid4(), ""), session, Response())
+        assert error.value.status_code == 404
 
 
 @postgres_only

@@ -8,7 +8,7 @@ import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -46,6 +46,7 @@ PROMPT_VERSION = "analyst_v4"
 RENDERER_VERSION = "answer_v1.1"
 MAX_JSON_BYTES = 256 * 1024
 MAX_PRESENTATION_CHUNK = 1024
+AnswerLanguage = Literal["en", "ru"]
 
 
 class AnalystViolation(ValueError):
@@ -152,7 +153,25 @@ def _notice(code: str, message: str) -> LimitationV1:
     return LimitationV1(code=code, message=message)
 
 
-def _coverage_limitations(coverage: CoverageV1) -> list[LimitationV1]:
+def _coverage_limitations(
+    coverage: CoverageV1, language: AnswerLanguage = "ru"
+) -> list[LimitationV1]:
+    if language == "en":
+        notices = [
+            _notice(
+                "selected_evidence_only",
+                "The comparison covers selected excerpts. A missing match does not establish "
+                "that the feature is absent from the document.",
+            ),
+            _notice(
+                "no_legal_novelty", "This comparison does not assess patentability or novelty."
+            ),
+        ]
+        if coverage.partial:
+            notices.append(_notice("partial_coverage", "Some search channels were unavailable."))
+        if coverage.historical:
+            notices.append(_notice("historical_snapshot", "A saved source snapshot was used."))
+        return notices
     notices = [
         _notice(
             "selected_evidence_only",
@@ -181,21 +200,33 @@ def _coverage_limitations(coverage: CoverageV1) -> list[LimitationV1]:
     return notices
 
 
-def _make_claim(feature_text: str, relation: str, quotes: list[QuoteV1]) -> ClaimV1:
-    wording = {
-        "full": "В выбранном фрагменте найдено полное сопоставление признака",
-        "partial": "В выбранном фрагменте найдено частичное сопоставление признака",
-        "conflicting": "В выбранном фрагменте отмечено противоречие по признаку",
-        "uncertain": "Сопоставление признака в выбранном фрагменте остаётся неопределённым",
-        "fallback": "Фрагмент выбранного источника для проверки признака",
-    }[relation]
-    text = f"{wording} «{feature_text}». Цитата: «{quotes[0].text}»"
+def _make_claim(
+    feature_text: str, relation: str, quotes: list[QuoteV1], language: AnswerLanguage
+) -> ClaimV1:
+    if language == "en":
+        wording = {
+            "full": "Full match for the feature in the selected excerpt",
+            "partial": "Partial match for the feature in the selected excerpt",
+            "conflicting": "Conflicting evidence for the feature in the selected excerpt",
+            "uncertain": "Uncertain match for the feature in the selected excerpt",
+            "fallback": "Selected excerpt for checking the feature",
+        }[relation]
+        text = f"{wording} ‘{feature_text}’. Quote: ‘{quotes[0].text}’"
+    else:
+        wording = {
+            "full": "В выбранном фрагменте найдено полное сопоставление признака",
+            "partial": "В выбранном фрагменте найдено частичное сопоставление признака",
+            "conflicting": "В выбранном фрагменте отмечено противоречие по признаку",
+            "uncertain": "Сопоставление признака в выбранном фрагменте остаётся неопределённым",
+            "fallback": "Фрагмент выбранного источника для проверки признака",
+        }[relation]
+        text = f"{wording} «{feature_text}». Цитата: «{quotes[0].text}»"
     ids = list(dict.fromkeys(quote.evidence_id for quote in quotes))
     return ClaimV1(text=text, evidence_ids=ids, quotes=quotes)
 
 
 def _render_analysis(
-    analysis: AnalysisV1, idea: IdeaV1, coverage: CoverageV1
+    analysis: AnalysisV1, idea: IdeaV1, coverage: CoverageV1, language: AnswerLanguage = "ru"
 ) -> tuple[AnswerV1, PublicAnalysisV1, AnswerPresentationV1]:
     labels = {feature.id: feature.text for feature in idea.features}
     items_by_id: dict[UUID, EvidencePackItem] = {}
@@ -205,7 +236,9 @@ def _render_analysis(
     differences: list[DifferenceV1] = []
     rendered_claims: list[ClaimV1] = []
     for relation in analysis.relations:
-        claim = _make_claim(labels[relation.feature_id], relation.relation, relation.quotes)
+        claim = _make_claim(
+            labels[relation.feature_id], relation.relation, relation.quotes, language
+        )
         rendered_claims.append(claim)
         if relation.relation in ("full", "partial"):
             matches.append(
@@ -215,14 +248,19 @@ def _render_analysis(
             )
         else:
             differences.append(DifferenceV1(feature_id=relation.feature_id, claims=[claim]))
-    limitations = _coverage_limitations(coverage)
+    limitations = _coverage_limitations(coverage, language)
     if analysis.unresolved_feature_ids:
         limitations.append(
             _notice(
                 "unresolved_in_selected_pack",
-                f"Для {len(analysis.unresolved_feature_ids)} признаков сопоставление не "
-                "подтверждено выбранными фрагментами; это не означает отсутствия признаков "
-                "в полном корпусе.",
+                (
+                    f"The selected excerpts did not establish a match for "
+                    f"{len(analysis.unresolved_feature_ids)} feature(s)."
+                    if language == "en" else
+                    f"Для {len(analysis.unresolved_feature_ids)} признаков сопоставление не "
+                    "подтверждено выбранными фрагментами; это не означает отсутствия признаков "
+                    "в полном корпусе."
+                ),
             )
         )
     if any(
@@ -232,6 +270,8 @@ def _render_analysis(
         limitations.append(
             _notice(
                 "uncertain_relations",
+                "Some comparisons are partial, conflicting or inconclusive."
+                if language == "en" else
                 "Часть сопоставлений является частичной, противоречивой или неопределённой.",
             )
         )
@@ -240,18 +280,21 @@ def _render_analysis(
         matches=matches,
         differences=differences,
         limitations=limitations,
-        followup_suggestions=["Проверить полные разделы документов по отмеченным признакам."]
+        followup_suggestions=[
+            "Check the full document sections for the unresolved features." if language == "en"
+            else "Проверить полные разделы документов по отмеченным признакам."
+        ]
         if analysis.unresolved_feature_ids
         else [],
     )
     public = PublicAnalysisV1(items=rendered_claims[:12], limitations=limitations)
-    presentation = _presentation(answer)
-    validate_projections(answer, public, presentation)
+    presentation = _presentation(answer, language)
+    validate_projections(answer, public, presentation, language)
     return answer, public, presentation
 
 
 def _render_fallback(
-    idea: IdeaV1, pack: EvidencePack, coverage: CoverageV1
+    idea: IdeaV1, pack: EvidencePack, coverage: CoverageV1, language: AnswerLanguage = "ru"
 ) -> tuple[AnswerV1, PublicAnalysisV1, AnswerPresentationV1]:
     claims: list[ClaimV1] = []
     for item in pack.items[:12]:
@@ -266,14 +309,16 @@ def _render_fallback(
             if idea.features
             else item.title
         )
-        claims.append(_make_claim(label, "fallback", [quote]))
+        claims.append(_make_claim(label, "fallback", [quote], language))
     limitations = [
         _notice(
             "safe_fallback",
+            "The automatic comparison failed validation. The excerpts below are verbatim."
+            if language == "en" else
             "Автоматическое сопоставление не прошло проверку; ниже приведены только точные "
             "выдержки без выводов модели.",
         ),
-        *_coverage_limitations(coverage),
+        *_coverage_limitations(coverage, language),
     ]
     answer = AnswerV1(
         summary=claims[:3],
@@ -283,16 +328,20 @@ def _render_fallback(
         followup_suggestions=[],
     )
     public = PublicAnalysisV1(items=claims[:3], limitations=limitations)
-    presentation = _presentation(answer)
-    validate_projections(answer, public, presentation)
+    presentation = _presentation(answer, language)
+    validate_projections(answer, public, presentation, language)
     return answer, public, presentation
 
 
-def _presentation(answer: AnswerV1) -> AnswerPresentationV1:
-    lines = ["Результат сопоставления"]
+def _presentation(answer: AnswerV1, language: AnswerLanguage = "ru") -> AnswerPresentationV1:
+    heading, limitation, followup = (
+        ("Comparison results", "Limitation", "Next step") if language == "en"
+        else ("Результат сопоставления", "Ограничение", "Дальше")
+    )
+    lines = [heading]
     lines.extend(claim.text for claim in answer.summary)
-    lines.extend(f"Ограничение: {item.message}" for item in answer.limitations)
-    lines.extend(f"Дальше: {suggestion}" for suggestion in answer.followup_suggestions)
+    lines.extend(f"{limitation}: {item.message}" for item in answer.limitations)
+    lines.extend(f"{followup}: {suggestion}" for suggestion in answer.followup_suggestions)
     text = "\n".join(lines)
     if not text:
         text = "Нет результатов для отображения."
@@ -313,7 +362,8 @@ def _presentation(answer: AnswerV1) -> AnswerPresentationV1:
 
 
 def validate_projections(
-    answer: AnswerV1, public: PublicAnalysisV1, presentation: AnswerPresentationV1
+    answer: AnswerV1, public: PublicAnalysisV1, presentation: AnswerPresentationV1,
+    language: AnswerLanguage = "ru",
 ) -> None:
     all_claims = [claim for match in answer.matches for claim in match.claims] + [
         claim for diff in answer.differences for claim in diff.claims
@@ -325,7 +375,7 @@ def validate_projections(
         raise AnalystViolation("PUBLIC_ITEMS_NOT_SUBSET_OF_SUMMARY")
     if any(item not in answer.limitations for item in public.limitations):
         raise AnalystViolation("PUBLIC_LIMITATIONS_NOT_SUBSET_OF_ANSWER")
-    expected = _presentation(answer)
+    expected = _presentation(answer, language)
     if presentation != expected:
         raise AnalystViolation("PRESENTATION_PROJECTION_MISMATCH")
 
@@ -367,13 +417,14 @@ class Analyst:
         max_output_tokens: int = 2048,
         reasoning_effort: ReasoningEffort = "low",
         cancel: asyncio.Event | None = None,
+        response_language: AnswerLanguage = "ru",
     ) -> AnalystResult:
         if timeout <= 0 or not 1 <= max_output_tokens <= 2048:
             raise ValueError("INVALID_ANALYST_LIMIT")
         if not idea.features:
-            return self._empty("clarification", 0, coverage)
+            return self._empty("clarification", 0, coverage, response_language)
         if not pack.items:
-            return self._empty("no_evidence", 0, coverage)
+            return self._empty("no_evidence", 0, coverage, response_language)
         input_value = {
             "idea": idea.model_dump(mode="json"),
             "coverage": coverage.model_dump(mode="json"),
@@ -400,13 +451,19 @@ class Analyst:
             except InferenceCancelled:
                 raise
             except InferenceError:
-                return self._fallback(idea, pack, coverage, 0, ("RELATION_CLASSIFIER_FAILURE",))
+                return self._fallback(
+                    idea, pack, coverage, 0, ("RELATION_CLASSIFIER_FAILURE",),
+                    language=response_language,
+                )
         for attempt in (1, 2):
             if cancel is not None and cancel.is_set():
                 raise InferenceCancelled("analyst cancelled")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return self._fallback(idea, pack, coverage, attempt - 1, (*codes, "DEADLINE"))
+                return self._fallback(
+                    idea, pack, coverage, attempt - 1, (*codes, "DEADLINE"),
+                    language=response_language,
+                )
             try:
                 result = await self.provider.complete_json(
                     model_id=self.model_id,
@@ -464,7 +521,9 @@ class Analyst:
                     )
                 analysis = enrich_analysis_draft(draft, pack)
                 validate_analysis(analysis, idea=idea, pack=pack)
-                answer, public, presentation = _render_analysis(analysis, idea, coverage)
+                answer, public, presentation = _render_analysis(
+                    analysis, idea, coverage, response_language
+                )
                 return AnalystResult(
                     "analysis",
                     analysis,
@@ -483,7 +542,8 @@ class Analyst:
                 codes.append("INVALID_PROVIDER_JSON")
             except InferenceError:
                 return self._fallback(
-                    idea, pack, coverage, attempt - 1, (*codes, "INFERENCE_ERROR")
+                    idea, pack, coverage, attempt - 1, (*codes, "INFERENCE_ERROR"),
+                    language=response_language,
                 )
             except ValidationError as exc:
                 codes.extend(_schema_error_codes(exc))
@@ -495,7 +555,7 @@ class Analyst:
                     + "\n\nREPAIR_JSON:\n"
                     + _jsonable({"rejected_draft": rejected, "violation_codes": codes})
                 )
-        return self._fallback(idea, pack, coverage, 2, tuple(codes), metadata)
+        return self._fallback(idea, pack, coverage, 2, tuple(codes), metadata, response_language)
 
     def _fallback(
         self,
@@ -505,21 +565,24 @@ class Analyst:
         attempts: int,
         codes: tuple[str, ...],
         metadata: InferenceMetadata | None = None,
+        language: AnswerLanguage = "ru",
     ) -> AnalystResult:
-        answer, public, presentation = _render_fallback(idea, pack, coverage)
+        answer, public, presentation = _render_fallback(idea, pack, coverage, language)
         return AnalystResult(
             "safe_fallback", None, answer, public, presentation, attempts, codes, metadata
         )
 
-    def _empty(self, outcome: str, attempts: int, coverage: CoverageV1) -> AnalystResult:
+    def _empty(
+        self, outcome: str, attempts: int, coverage: CoverageV1, language: AnswerLanguage = "ru"
+    ) -> AnalystResult:
         answer = AnswerV1(
             summary=[],
             matches=[],
             differences=[],
-            limitations=_coverage_limitations(coverage),
+            limitations=_coverage_limitations(coverage, language),
             followup_suggestions=[],
         )
         public = PublicAnalysisV1(items=[], limitations=answer.limitations)
-        presentation = _presentation(answer)
-        validate_projections(answer, public, presentation)
+        presentation = _presentation(answer, language)
+        validate_projections(answer, public, presentation, language)
         return AnalystResult(outcome, None, answer, public, presentation, attempts)

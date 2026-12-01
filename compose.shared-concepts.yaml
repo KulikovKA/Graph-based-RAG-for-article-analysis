@@ -1,0 +1,26 @@
+services:
+  worker:
+    image: article-analysis-worker:scv2
+    build:
+      target: worker-scv2
+    mem_limit: ${SHARED_CONCEPTS_WORKER_MEMORY:-10g}
+    environment:
+      SHARED_CONCEPTS_ENABLED: ${SHARED_CONCEPTS_ENABLED:-true}
+      SHARED_CONCEPTS_RESEARCH_ROOT: /opt/research
+      SHARED_CONCEPTS_GRAPH_ROOT: /research-graph
+      SHARED_CONCEPTS_E5_MODEL: /research-models/e5
+      SHARED_CONCEPTS_GLINER_MODEL: /research-models/gliner
+      SHARED_CONCEPTS_NEO4J_URI: ${SHARED_CONCEPTS_NEO4J_URI:-}
+      SHARED_CONCEPTS_NEO4J_CONNECT_URI: ${SHARED_CONCEPTS_DOCKER_NEO4J_URI:-bolt://neo4j:7687}
+      SHARED_CONCEPTS_NEO4J_DATABASE: ${SHARED_CONCEPTS_NEO4J_DATABASE:-neo4j}
+      SHARED_CONCEPTS_NEO4J_USER: ${SHARED_CONCEPTS_NEO4J_USER:-neo4j}
+      SHARED_CONCEPTS_NEO4J_PASSWORD: ${SHARED_CONCEPTS_NEO4J_PASSWORD:-${NEO4J_PASSWORD}}
+      SHARED_CONCEPTS_NAMESPACE: ${SHARED_CONCEPTS_NAMESPACE:-}
+      SHARED_CONCEPTS_GENERATION: ${SHARED_CONCEPTS_GENERATION:-}
+      SHARED_CONCEPTS_CATALOG_SHA256: ${SHARED_CONCEPTS_CATALOG_SHA256:-}
+      SHARED_CONCEPTS_GRAPH_FINGERPRINT: ${SHARED_CONCEPTS_GRAPH_FINGERPRINT:-}
+    volumes:
+      - ${SHARED_CONCEPTS_RESEARCH_ROOT:-../Graph-RAG-news-analytics-system-RESEARCH}:/opt/research:ro
+      - ${SHARED_CONCEPTS_GRAPH_ROOT:-../Graph-RAG-news-analytics-system-RESEARCH/artifacts/corpus200_production_shared_concepts_v2}:/research-graph:ro
+      - ${SHARED_CONCEPTS_E5_MODEL:-../embedding-models/intfloat__e5-small-v2}:/research-models/e5:ro
+      - ${SHARED_CONCEPTS_GLINER_MODEL:-../Graph-RAG-news-analytics-system-RESEARCH/artifacts/ner_v2/models/gliner25}:/research-models/gliner:ro

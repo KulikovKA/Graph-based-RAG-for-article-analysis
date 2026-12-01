@@ -20,6 +20,8 @@ from app.integrations.inference_http import OllamaProvider
 from app.integrations.neo4j import Neo4jGraph
 from app.integrations.qdrant import EmbeddingSpec, QdrantIndex
 from app.integrations.reranker_local import LocalQwenReranker
+from app.integrations.shared_concepts import SharedConceptsSearch
+from app.integrations.translation import TranslationService
 from app.services.analysis_run import AnalysisRunConfig, AnalysisRunService
 from app.services.analyst import Analyst
 from app.services.evidence_pack import TokenizerJsonCounter
@@ -112,6 +114,8 @@ def build_worker() -> tuple[AnalysisWorker, list[object]]:
         neo4j_driver,
         namespace=os.environ.get("GRAPH_NAMESPACE", "article-analysis-domain-v1"),
     )
+    shared_concepts = SharedConceptsSearch.from_env()
+    translation = TranslationService.from_env()
     retrieval = CandidateRetrievalService(
         session_factory,
         qdrant,
@@ -119,6 +123,7 @@ def build_worker() -> tuple[AnalysisWorker, list[object]]:
         graph,
         graph_namespace=graph.namespace,
         graph_vocabulary_version=os.environ.get("GRAPH_VOCABULARY_VERSION", "technical-feature-v1"),
+        shared_concepts=shared_concepts,
     )
     planner = IntentPlanner(
         provider,
@@ -152,13 +157,17 @@ def build_worker() -> tuple[AnalysisWorker, list[object]]:
             cancel=cancel,
         )
 
-    retrieval_identity = {
+    retrieval_identity: dict[str, object] = {
         "embedding": embedding_spec.projection_version,
         "graph_namespace": graph.namespace,
         "graph_vocabulary_version": retrieval.graph_vocabulary_version,
         "retrieval_config": retrieval.config.__dict__,
         "reranker": f"{reranker_config['model_id']}@{reranker_config['revision']}",
     }
+    if shared_concepts is not None:
+        retrieval_identity["shared_concepts_v2"] = shared_concepts.identity.model_dump(mode="json")
+    if translation.enabled:
+        retrieval_identity["translation"] = translation.identity
     retrieval_config_hash = hashlib.sha256(
         json.dumps(retrieval_identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -175,6 +184,7 @@ def build_worker() -> tuple[AnalysisWorker, list[object]]:
         token_counter=tokenizer,
         retrieval_config_hash=retrieval_config_hash,
         analyst_tokenizer_version=tokenizer_version,
+        translation=translation,
         stage_cache=build_stage_cache(
             os.getenv("REDIS_URL"), os.getenv("STAGE_CACHE_SCOPE_SECRET")
         ),
@@ -196,6 +206,8 @@ def build_worker() -> tuple[AnalysisWorker, list[object]]:
     with engine.connect() as connection:
         connection.execute(text("SELECT 1"))
     resources: list[object] = [reranker, inference_client, qdrant_client, graph, engine]
+    if shared_concepts is not None:
+        resources.append(shared_concepts)
     return worker, resources
 
 

@@ -31,6 +31,7 @@ from app.domain.contracts import (
 from app.domain.evidence import CandidateEvidence, RetrievalResult, RetrievalUnavailable
 from app.domain.inference import InferenceCancelled, InferenceConfigurationError
 from app.domain.planner import IdeaV1, IntentPlanner, PlannerContext, PlannerResult
+from app.integrations.translation import TranslationError, TranslationService, detect_language
 from app.services.analyst import (
     PROMPT_VERSION as ANALYST_PROMPT_VERSION,
 )
@@ -171,6 +172,7 @@ class AnalysisRunService:
         analyst_tokenizer_version: str,
         config: AnalysisRunConfig | None = None,
         stage_cache: ScopedStageCache | None = None,
+        translation: TranslationService | None = None,
     ) -> None:
         if len(retrieval_config_hash) != 64 or not analyst_tokenizer_version:
             raise ValueError("retrieval and tokenizer versions are required")
@@ -184,6 +186,7 @@ class AnalysisRunService:
         self.analyst_tokenizer_version = analyst_tokenizer_version
         self.config = config or AnalysisRunConfig()
         self.stage_cache = stage_cache
+        self.translation = translation
 
     async def execute(
         self,
@@ -198,6 +201,9 @@ class AnalysisRunService:
         deadline = time.monotonic() + self.config.deadline_seconds
         counts = ProgressCounts()
         data = self._read_input(run_id, worker=worker, token=lease_token)
+        response_language: Literal["en", "ru"] = "ru"
+        if self.translation is not None and detect_language(data.message) == "en":
+            response_language = "en"
         if data.applied is not None:
             applied = data.applied
             idea = self._idea(applied.idea_version)
@@ -301,9 +307,21 @@ class AnalysisRunService:
                 cancel,
                 idea_version_id=applied.idea_version.id if applied.idea_version else None,
             )
+            search_query: str | None = None
             try:
+                if self.translation is not None and (
+                    self.translation.enabled or getattr(self.retrieval, "shared_concepts", None)
+                ):
+                    prepared = await self._within_deadline(
+                        self.translation.prepare(data.query), deadline
+                    )
+                    if prepared.search_text != data.query:
+                        search_query = prepared.search_text
+                self._check(cancel, deadline)
                 retrieval = await self._within_deadline(
-                    self._cached_retrieval(data, idea, generation_id, worker, lease_token),
+                    self._cached_retrieval(
+                        data, idea, generation_id, worker, lease_token, search_query=search_query
+                    ),
                     deadline,
                 )
             except asyncio.CancelledError:
@@ -316,6 +334,8 @@ class AnalysisRunService:
                 raise RunCancelled("run cancelled during retrieval") from None
             except InferenceConfigurationError:
                 raise TerminalJobFailure("RETRIEVAL_CONFIGURATION_ERROR") from None
+            except TranslationError as exc:
+                raise TerminalJobFailure(exc.code) from None
             except Exception as exc:
                 if isinstance(exc, RetrievalUnavailable):
                     raise RetryableJobFailure("RETRIEVAL_UNAVAILABLE") from None
@@ -363,6 +383,7 @@ class AnalysisRunService:
                             lease_token,
                             self._remaining(deadline),
                             cancel,
+                            search_query=search_query,
                         ),
                         deadline,
                     )
@@ -386,7 +407,7 @@ class AnalysisRunService:
             if not idea.features:
                 pack = EvidencePack((), 0, self.config.analyst_token_budget)
             else:
-                pack = self._build_pack(idea, coverage, ranked, data.query)
+                pack = self._build_pack(idea, coverage, ranked, search_query or data.query)
             counts = ProgressCounts(
                 feature_count=len(idea.features),
                 candidate_count=len(retrieval.candidates),
@@ -408,6 +429,10 @@ class AnalysisRunService:
             snapshot, rows = self._snapshot(
                 pack, retrieval.candidates, generation_id, len(retrieval.candidates)
             )
+            if search_query is not None:
+                snapshot["search_query_en"] = search_query
+            if retrieval.shared_concepts is not None:
+                snapshot["shared_concepts_v2"] = retrieval.shared_concepts.model_dump(mode="json")
             if not self._save_snapshot(
                 run_id,
                 worker=worker,
@@ -454,6 +479,7 @@ class AnalysisRunService:
                 timeout=self._remaining(deadline),
                 max_output_tokens=self.config.output_tokens,
                 cancel=cancel,
+                response_language=response_language,
             )
         except InferenceCancelled:
             raise RunCancelled("run cancelled during Analyst inference") from None
@@ -486,7 +512,9 @@ class AnalysisRunService:
             progress,
             cancel,
         )
-        result = self._verify_result(result, idea=idea, pack=pack, coverage=coverage)
+        result = self._verify_result(
+            result, idea=idea, pack=pack, coverage=coverage, response_language=response_language
+        )
         self._check(cancel, deadline)
         if not self._record_runtime_versions(run_id, worker, lease_token):
             raise LeaseLost("lease lost before result commit")
@@ -517,7 +545,8 @@ class AnalysisRunService:
                 raise LeaseLost("conversation lost")
 
     async def _cached_retrieval(
-        self, data: _RunInput, idea: IdeaV1, generation: UUID, worker: str, token: int
+        self, data: _RunInput, idea: IdeaV1, generation: UUID, worker: str, token: int,
+        *, search_query: str | None = None,
     ) -> RetrievalResult:
         async def search() -> RetrievalResult:
             return await self.retrieval.search(
@@ -525,9 +554,10 @@ class AnalysisRunService:
                 idea=idea,
                 generation_id=generation,
                 request_id=data.request_id,
+                **({"search_query": search_query} if search_query is not None else {}),
             )
 
-        if self.stage_cache is None:
+        if self.stage_cache is None or getattr(self.retrieval, "shared_concepts", None) is not None:
             return await search()
 
         async def compute() -> dict[str, Any]:
@@ -580,7 +610,11 @@ class AnalysisRunService:
             version={"generation": str(generation)},
             models=self.retrieval_config_hash,
             params={},
-            inputs={"query": data.query, "idea": idea.model_dump(mode="json")},
+            inputs={
+                "query": data.query,
+                "idea": idea.model_dump(mode="json"),
+                **({"search_query": search_query} if search_query is not None else {}),
+            },
             authorize=lambda: self._authorize_cache(data, worker, token),
             validate=validate,
             compute=compute,
@@ -610,7 +644,8 @@ class AnalysisRunService:
         return RetrievalResult(
             generation,
             build_retrieval_query(
-                data.query, idea, max_features=self.retrieval.config.max_features
+                data.query, idea, max_features=self.retrieval.config.max_features,
+                search_query=search_query,
             ),
             candidates,
             CoverageV1.model_validate(payload["coverage"]),
@@ -625,11 +660,13 @@ class AnalysisRunService:
         token: int,
         timeout: float,
         cancel: asyncio.Event,
+        *,
+        search_query: str | None = None,
     ) -> Sequence[float]:
         async def compute() -> list[float]:
             return list(
                 await self.rerank(
-                    data.query,
+                    search_query or data.query,
                     [f"{item.title}\n{item.section}\n{item.text}" for item in candidates],
                     data.request_id,
                     timeout,
@@ -660,7 +697,7 @@ class AnalysisRunService:
             models=self.retrieval_config_hash,
             params={},
             inputs={
-                "query": data.query,
+                "query": search_query or data.query,
                 "candidates": [
                     (
                         str(c.chunk_id),
@@ -1085,6 +1122,7 @@ class AnalysisRunService:
         idea: IdeaV1,
         pack: EvidencePack,
         coverage: CoverageV1,
+        response_language: Literal["en", "ru"] = "ru",
     ) -> AnalystResult:
         try:
             answer = AnswerV1.model_validate(result.answer.model_dump(mode="python"))
@@ -1098,11 +1136,11 @@ class AnalysisRunService:
                 if result.analysis is None:
                     raise AnalystViolation("MISSING_ANALYSIS")
                 validate_analysis(result.analysis, idea=idea, pack=pack)
-                expected = _render_analysis(result.analysis, idea, coverage)
+                expected = _render_analysis(result.analysis, idea, coverage, response_language)
             elif result.outcome == "safe_fallback":
                 if result.analysis is not None or not pack.items:
                     raise AnalystViolation("INVALID_SAFE_FALLBACK_INPUT")
-                expected = _render_fallback(idea, pack, coverage)
+                expected = _render_fallback(idea, pack, coverage, response_language)
             elif result.outcome in ("no_evidence", "clarification"):
                 if result.analysis is not None or pack.items:
                     raise AnalystViolation("INVALID_EMPTY_RESULT_INPUT")
@@ -1115,13 +1153,15 @@ class AnalysisRunService:
                         summary=[],
                         matches=[],
                         differences=[],
-                        limitations=_coverage_limitations(coverage),
+                        limitations=_coverage_limitations(coverage, response_language),
                         followup_suggestions=[],
                     ),
-                    PublicAnalysisV1(items=[], limitations=_coverage_limitations(coverage)),
+                    PublicAnalysisV1(
+                        items=[], limitations=_coverage_limitations(coverage, response_language)
+                    ),
                     result.presentation,
                 )
-                validate_projections(answer, public, presentation)
+                validate_projections(answer, public, presentation, response_language)
                 if (
                     answer.summary
                     or answer.matches
@@ -1129,7 +1169,7 @@ class AnalysisRunService:
                     or answer.followup_suggestions
                 ):
                     raise AnalystViolation("EMPTY_RESULT_HAS_FINDINGS")
-                if answer.limitations != _coverage_limitations(coverage):
+                if answer.limitations != _coverage_limitations(coverage, response_language):
                     raise AnalystViolation("EMPTY_RESULT_LIMITATIONS_MISMATCH")
             else:
                 raise AnalystViolation("INVALID_OUTCOME")
@@ -1137,7 +1177,7 @@ class AnalysisRunService:
                 answer != expected[0] or public != expected[1] or presentation != expected[2]
             ):
                 raise AnalystViolation("RESULT_PROJECTION_MISMATCH")
-            validate_projections(answer, public, presentation)
+            validate_projections(answer, public, presentation, response_language)
         except (AttributeError, TypeError, ValueError, ValidationError) as exc:
             code = str(exc) if isinstance(exc, AnalystViolation) else "INVALID_ANALYST_RESULT"
             raise TerminalJobFailure(

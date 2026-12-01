@@ -40,6 +40,7 @@ type Mode =
   | 'presentation'
   | 'no_evidence'
   | 'safe_fallback'
+  | 'translation_error'
   | 'partial'
   | 'reset';
 
@@ -231,6 +232,17 @@ async function setup(page: Page, mode: Mode = 'normal') {
     if (path.endsWith('/events')) {
       connection++;
       cursors.push(request.headers()['last-event-id'] ?? '');
+      if (mode === 'translation_error') {
+        const failed: Run = {
+          ...run,
+          status: 'failed',
+          stage: 'failed',
+          error_code: 'TRANSLATION_VALIDATION_FAILED',
+          completed_at: NOW,
+        };
+        runs[runId] = failed;
+        return route.fulfill({ contentType: 'text/event-stream', body: frame(run, 1, 'failed', { run: failed }) });
+      }
       const complete = final(run),
         presentation = complete.answer_presentation!;
       const progress = {
@@ -309,6 +321,15 @@ async function send(page: Page, text = 'Система охлаждения ба
   await page.getByLabel('Ваша идея или уточнение').fill(text);
   await page.getByRole('button', { name: 'Отправить запрос' }).click();
 }
+
+test('translation error asks the user to rephrase the query', async ({ page }) => {
+  await setup(page, 'translation_error');
+  await login(page);
+  await send(page, 'Почему не используют TiO2 при 25 °C?');
+  await expect(page.getByRole('alert')).toHaveText(
+    'Перевод изменил важные детали. Переформулируйте запрос или введите его на английском.',
+  );
+});
 
 test('new request, citations, saved-source follow-up and responsive layout', async ({
   page,

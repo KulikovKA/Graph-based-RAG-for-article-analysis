@@ -1917,6 +1917,49 @@
           }
         }
       }
+    },
+    "/api/v1/runs/{run_id}/shared-concepts": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Shared Concepts",
+        "operationId": "shared_concepts_api_v1_runs__run_id__shared_concepts_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedConceptsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3212,6 +3255,282 @@
           "granted"
         ],
         "title": "ConsentOutput"
+      },
+      "SharedConceptsEdge": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "RELEX_REL",
+              "HAS_SHARED_CONCEPT"
+            ],
+            "title": "Kind"
+          },
+          "namespace": {
+            "type": "string",
+            "title": "Namespace"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "target": {
+            "type": "string",
+            "title": "Target"
+          },
+          "relation_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relation Type"
+          },
+          "traversed_reverse": {
+            "type": "boolean",
+            "title": "Traversed Reverse"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "kind",
+          "namespace",
+          "source",
+          "target",
+          "relation_type",
+          "traversed_reverse",
+          "document_id"
+        ],
+        "title": "SharedConceptsEdge"
+      },
+      "SharedConceptsEvidence": {
+        "properties": {
+          "path_edge_key": {
+            "type": "string",
+            "title": "Path Edge Key"
+          },
+          "source_triple_id": {
+            "type": "string",
+            "title": "Source Triple Id"
+          },
+          "source_head_id": {
+            "type": "string",
+            "title": "Source Head Id"
+          },
+          "source_tail_id": {
+            "type": "string",
+            "title": "Source Tail Id"
+          },
+          "document_id": {
+            "type": "string",
+            "title": "Document Id"
+          },
+          "revision_id": {
+            "type": "string",
+            "title": "Revision Id"
+          },
+          "text_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Text Sha256"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "window_id": {
+            "type": "string",
+            "title": "Window Id"
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Start"
+          },
+          "end": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "End"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path_edge_key",
+          "source_triple_id",
+          "source_head_id",
+          "source_tail_id",
+          "document_id",
+          "revision_id",
+          "text_sha256",
+          "source_url",
+          "title",
+          "window_id",
+          "start",
+          "end",
+          "text"
+        ],
+        "title": "SharedConceptsEvidence"
+      },
+      "SharedConceptsIdentity": {
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "title": "Namespace"
+          },
+          "generation": {
+            "type": "string",
+            "title": "Generation"
+          },
+          "catalog_sha256": {
+            "type": "string",
+            "title": "Catalog Sha256"
+          },
+          "graph_fingerprint": {
+            "type": "string",
+            "title": "Graph Fingerprint"
+          },
+          "profile_sha256": {
+            "type": "string",
+            "title": "Profile Sha256",
+            "default": "9f8fbf55127219d622ad552e4756ed14b6a8ab9c8a9a368b3e6495e5adeb2c05"
+          }
+        },
+        "type": "object",
+        "required": [
+          "namespace",
+          "generation",
+          "catalog_sha256",
+          "graph_fingerprint"
+        ],
+        "title": "SharedConceptsIdentity"
+      },
+      "SharedConceptsPath": {
+        "properties": {
+          "path_id": {
+            "type": "string",
+            "title": "Path Id"
+          },
+          "rank": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Rank"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          },
+          "seed_key": {
+            "type": "string",
+            "title": "Seed Key"
+          },
+          "node_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Node Keys"
+          },
+          "document_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Document Ids"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/SharedConceptsEdge"
+            },
+            "type": "array",
+            "title": "Edges"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/SharedConceptsEvidence"
+            },
+            "type": "array",
+            "title": "Evidence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path_id",
+          "rank",
+          "score",
+          "seed_key",
+          "node_keys",
+          "document_ids",
+          "edges",
+          "evidence"
+        ],
+        "title": "SharedConceptsPath"
+      },
+      "SharedConceptsResult": {
+        "properties": {
+          "identity": {
+            "$ref": "#/components/schemas/SharedConceptsIdentity"
+          },
+          "paths": {
+            "items": {
+              "$ref": "#/components/schemas/SharedConceptsPath"
+            },
+            "type": "array",
+            "title": "Paths"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "identity",
+          "paths",
+          "truncated"
+        ],
+        "title": "SharedConceptsResult"
       }
     }
   }

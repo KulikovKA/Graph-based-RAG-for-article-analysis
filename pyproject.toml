@@ -36,8 +36,20 @@ inference = [
   "huggingface-hub==1.28.0",
   "psutil==7.2.2",
   "PyYAML==6.0.3",
+  "sentencepiece==0.2.2",
   "torch==2.11.0",
   "transformers==5.1.0",
+]
+shared-concepts = [
+  "filelock==4.2.9",
+  "gliner==0.2.26",
+  "gliner2[local]==2.1.0",
+  "numpy==2.4.1",
+  "safetensors==0.7.0",
+  "scikit-learn==1.8.0",
+  "threadpoolctl==3.8.0",
+  "tokenizers==0.22.2",
+  "tqdm==4.70.1",
 ]
 lightrag = [
   "lightrag-hku @ git+https://github.com/HKUDS/LightRAG.git@453dce83d6d0354a06e46c8d4029a0895c4e054b",

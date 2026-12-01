@@ -60,13 +60,25 @@ services:
       MODEL_CONFIG_PATH: /opt/app/config/models.yaml
       ANALYST_TOKENIZER_PATH: ${ANALYST_TOKENIZER_PATH:-/models/gpt-oss-tokenizer.json}
       RERANKER_MODEL_PATH: ${RERANKER_MODEL_PATH:-/models/qwen3-reranker}
+      TRANSLATION_PROVIDER: ${TRANSLATION_PROVIDER:-disabled}
+      TRANSLATION_MODEL_PATH: /translation-model
+      TRANSLATION_MAX_INPUT_TOKENS: ${TRANSLATION_MAX_INPUT_TOKENS:-512}
+      TRANSLATION_MAX_NEW_TOKENS: ${TRANSLATION_MAX_NEW_TOKENS:-512}
+      TRANSLATION_BEAMS: ${TRANSLATION_BEAMS:-4}
       ANALYSIS_RUN_DEADLINE_SECONDS: ${ANALYSIS_RUN_DEADLINE_SECONDS:-1800}
       ANALYSIS_JOB_LEASE_SECONDS: ${ANALYSIS_JOB_LEASE_SECONDS:-30}
       ANALYSIS_JOB_HEARTBEAT_SECONDS: ${ANALYSIS_JOB_HEARTBEAT_SECONDS:-5}
       ANALYSIS_JOB_POLL_SECONDS: ${ANALYSIS_JOB_POLL_SECONDS:-1}
       ANALYSIS_JOB_MAX_ATTEMPTS: ${ANALYSIS_JOB_MAX_ATTEMPTS:-3}
       PYTHONDONTWRITEBYTECODE: "1"
-    volumes: [./data/models:/models:ro]
+    volumes:
+      - ./data/models:/models:ro
+      - type: bind
+        source: ${TRANSLATION_MODEL_PATH:-./data/models}
+        target: /translation-model
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       postgres: { condition: service_healthy }
       neo4j: { condition: service_healthy }

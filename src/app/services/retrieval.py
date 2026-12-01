@@ -2,6 +2,8 @@
 
 import asyncio
 import base64
+import hashlib
+import logging
 import math
 import unicodedata
 from collections import defaultdict
@@ -24,8 +26,11 @@ from app.domain.evidence import (
 )
 from app.domain.graph import GraphEdgeType
 from app.domain.planner import IdeaV1
+from app.domain.shared_concepts import SharedConceptsEvidence, SharedConceptsResult
 from app.integrations.neo4j import Neo4jGraph
 from app.integrations.qdrant import QdrantIndex, VectorHit
+from app.integrations.shared_concepts import SharedConceptsSearch
+from app.integrations.translation import detect_language
 from app.services.indexing import IndexingService
 from app.storage.models import (
     DocumentRevision,
@@ -41,6 +46,7 @@ MAX_SUBQUERIES = 8
 MAX_SUBQUERY_CHARS = 512
 RRF_K = 60
 PUBLIC_SOURCES = ("epo_ops", "openalex")
+logger = logging.getLogger(__name__)
 
 
 class LightRAGCandidateProvider(Protocol):
@@ -77,6 +83,11 @@ class RetrievalConfig:
 @dataclass(frozen=True)
 class _ChannelResult:
     candidates: tuple[CandidateEvidence, ...]
+    shared_concepts: SharedConceptsResult | None = None
+
+    @property
+    def has_hits(self) -> bool:
+        return bool(self.candidates or (self.shared_concepts and self.shared_concepts.paths))
 
 
 def _bounded(value: str, limit: int) -> str:
@@ -85,7 +96,11 @@ def _bounded(value: str, limit: int) -> str:
 
 
 def build_retrieval_query(
-    original_query: str, idea: IdeaV1, *, max_features: int = MAX_SUBQUERIES
+    original_query: str,
+    idea: IdeaV1,
+    *,
+    max_features: int = MAX_SUBQUERIES,
+    search_query: str | None = None,
 ) -> RetrievalQuery:
     """Build deterministic feature searches and always retain the original query."""
     original = _bounded(original_query, MAX_QUERY_CHARS)
@@ -95,8 +110,11 @@ def build_retrieval_query(
         raise ValueError("original query exceeds 2000 characters")
     if not 1 <= max_features <= MAX_SUBQUERIES:
         raise ValueError("max_features must be between 1 and 8")
-    subqueries = [RetrievalSubquery(original, None)]
-    seen = {original.casefold()}
+    primary = original if search_query is None else _bounded(search_query, MAX_QUERY_CHARS)
+    if not primary or (search_query is not None and len(search_query) > MAX_QUERY_CHARS):
+        raise ValueError("invalid prepared search query")
+    subqueries = [RetrievalSubquery(primary, None)]
+    seen = {primary.casefold()}
     features = sorted(idea.features, key=lambda feature: (-feature.weight, str(feature.id)))
     feature_count = 0
     for feature in features:
@@ -106,7 +124,10 @@ def build_retrieval_query(
             f"{' '.join(idea.constraints[:2])}",
             MAX_SUBQUERY_CHARS,
         )
-        if not text or text.casefold() in seen:
+        if (
+            not text or text.casefold() in seen
+            or (search_query is not None and detect_language(text) != "en")
+        ):
             continue
         subqueries.append(RetrievalSubquery(text, feature.id))
         seen.add(text.casefold())
@@ -196,6 +217,7 @@ class CandidateRetrievalService:
         graph_vocabulary_version: str,
         lightrag: LightRAGCandidateProvider | None = None,
         config: RetrievalConfig | None = None,
+        shared_concepts: SharedConceptsSearch | None = None,
     ) -> None:
         if not graph_namespace or not graph_vocabulary_version:
             raise ValueError("graph namespace and vocabulary version are required")
@@ -207,6 +229,7 @@ class CandidateRetrievalService:
         self.graph_vocabulary_version = graph_vocabulary_version
         self.lightrag = lightrag
         self.config = config or RetrievalConfig()
+        self.shared_concepts = shared_concepts
 
     async def search(
         self,
@@ -215,9 +238,10 @@ class CandidateRetrievalService:
         idea: IdeaV1,
         generation_id: UUID,
         request_id: str,
+        search_query: str | None = None,
     ) -> RetrievalResult:
         query = build_retrieval_query(
-            original_query, idea, max_features=self.config.max_features
+            original_query, idea, max_features=self.config.max_features, search_query=search_query
         )
         with self.session_factory() as session:
             generation = session.get(IndexGeneration, generation_id)
@@ -230,7 +254,9 @@ class CandidateRetrievalService:
         tasks: dict[str, Any] = {
             "qdrant": self._qdrant_candidates(query, generation_id, request_id),
             "metadata": asyncio.to_thread(self._metadata_candidates, query, generation_id),
-            "domain_graph": self._graph_candidates(idea, generation_id),
+            "domain_graph": self._graph_candidates(
+                idea, generation_id, english_only=search_query is not None
+            ),
         }
         lightrag_enabled = self.lightrag is not None and bool(
             getattr(self.lightrag, "enabled", True)
@@ -238,6 +264,11 @@ class CandidateRetrievalService:
         if lightrag_enabled:
             tasks["lightrag_context"] = self._lightrag_candidates(query, generation_id)
         names = list(tasks)
+        if self.shared_concepts is not None:
+            tasks["shared_concepts_v2"] = self._shared_concept_candidates(
+                search_query if search_query is not None else original_query, generation_id
+            )
+            names.append("shared_concepts_v2")
         outcomes = await asyncio.gather(*tasks.values(), return_exceptions=True)
 
         results: dict[str, _ChannelResult] = {}
@@ -250,7 +281,9 @@ class CandidateRetrievalService:
             else:
                 errors[name] = True
 
-        required_success = any(name in results for name in ("qdrant", "metadata", "domain_graph"))
+        required_success = any(
+            name in results for name in ("qdrant", "metadata", "domain_graph", "shared_concepts_v2")
+        )
         if not required_success:
             raise RetrievalUnavailable("all required retrieval channels are unavailable")
 
@@ -270,16 +303,14 @@ class CandidateRetrievalService:
                     else "disabled"
                     if name == "lightrag_context" and not lightrag_enabled
                     else "ok"
-                    if results[name].candidates
+                    if results[name].has_hits
                     else "empty"
                 ),
                 reason_code="CHANNEL_UNAVAILABLE" if name in errors else None,
             )
-            for name in ("qdrant", "metadata", "domain_graph", "lightrag_context")
-            if name in results or name in errors or name == "lightrag_context"
+            for name in names + ([] if lightrag_enabled else ["lightrag_context"])
         ]
         found_sources = {candidate.source for candidate in candidates}
-        any_required_error = any(name in errors for name in ("qdrant", "metadata", "domain_graph"))
         sources = [
             SourceCoverageV1(
                 source=source,
@@ -295,10 +326,79 @@ class CandidateRetrievalService:
             coverage=CoverageV1(
                 sources=sources,
                 channels=channel_coverage,
-                partial=any_required_error or "lightrag_context" in errors,
+                partial=bool(errors),
                 historical=False,
             ),
+            shared_concepts=results.get("shared_concepts_v2", _ChannelResult(())).shared_concepts,
         )
+
+    async def _shared_concept_candidates(self, query: str, generation_id: UUID) -> _ChannelResult:
+        assert self.shared_concepts is not None
+        try:
+            result = await self.shared_concepts.search(query)
+            return await asyncio.to_thread(
+                self._match_shared_concept_windows, result, generation_id
+            )
+        except Exception as exc:
+            logger.warning("shared_concepts_search_unavailable error_type=%s", type(exc).__name__)
+            raise
+
+    def _match_shared_concept_windows(
+        self, result: SharedConceptsResult, generation_id: UUID
+    ) -> _ChannelResult:
+        windows: dict[str, list[tuple[int, SharedConceptsEvidence]]] = defaultdict(list)
+        for rank, path in enumerate(result.paths, start=1):
+            for citation in path.evidence:
+                windows[citation.document_id].append((rank, citation))
+        if not windows:
+            return _ChannelResult((), result)
+        with self.session_factory() as session:
+            rows = session.execute(
+                select(EvidenceChunk, DocumentRevision, SourceDocument)
+                .join(DocumentRevision, DocumentRevision.id == EvidenceChunk.revision_id)
+                .join(SourceDocument, SourceDocument.id == DocumentRevision.document_id)
+                .join(
+                    IndexMember,
+                    (IndexMember.document_id == SourceDocument.id)
+                    & (IndexMember.revision_id == DocumentRevision.id),
+                )
+                .where(
+                    IndexMember.generation_id == generation_id,
+                    SourceDocument.source == "openalex",
+                    SourceDocument.external_id.in_(windows),
+                    EvidenceChunk.section == "abstract",
+                )
+            ).all()
+        candidates = []
+        abstracts: dict[UUID, tuple[str, str]] = {}
+        for chunk, revision, document in rows:
+            if revision.id not in abstracts:
+                sections = revision.normalized_json.get("sections", [])
+                texts = [
+                    s.get("text") for s in sections
+                    if isinstance(s, dict) and s.get("name") == "abstract"
+                ] if isinstance(sections, list) else []
+                if len(texts) == 1 and isinstance(texts[0], str):
+                    text = texts[0]
+                    abstracts[revision.id] = (text, hashlib.sha256(text.encode()).hexdigest())
+                else:
+                    abstracts[revision.id] = ("", "")
+            abstract, digest = abstracts[revision.id]
+            for rank, item in windows[document.external_id]:
+                start, end = item.start - chunk.section_start, item.end - chunk.section_start
+                if (
+                    item.text_sha256 == digest
+                    and item.revision_id in {f"sha256:{digest}", str(revision.id)}
+                    and abstract[item.start:item.end] == item.text
+                    and 0 <= start < end <= len(chunk.text)
+                    and chunk.text[start:end] == item.text
+                ):
+                    candidates.append(self._candidate(
+                        chunk, revision, document, ("shared_concepts_v2",), 1.0 / rank
+                    ))
+                    break
+        candidates.sort(key=lambda item: (-item.score, item.external_id, str(item.chunk_id)))
+        return _ChannelResult(tuple(candidates[:self.config.per_channel_limit]), result)
 
     async def _qdrant_candidates(
         self, query: RetrievalQuery, generation_id: UUID, request_id: str
@@ -362,13 +462,14 @@ class CandidateRetrievalService:
         return _ChannelResult(candidates)
 
     async def _graph_candidates(
-        self, idea: IdeaV1, generation_id: UUID
+        self, idea: IdeaV1, generation_id: UUID, *, english_only: bool = False,
     ) -> _ChannelResult:
         features = sorted(idea.features, key=lambda feature: (-feature.weight, str(feature.id)))[
             : self.config.max_features
         ]
         feature_keys = {
             self._feature_key(feature.normalized_term or feature.text) for feature in features
+            if not english_only or detect_language(feature.normalized_term or feature.text) == "en"
         }
         if not feature_keys:
             return _ChannelResult(())

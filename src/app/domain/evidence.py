@@ -5,6 +5,7 @@ from datetime import date
 from uuid import UUID
 
 from app.domain.contracts import CoverageV1
+from app.domain.shared_concepts import SharedConceptsResult
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class RetrievalResult:
     query: RetrievalQuery
     candidates: tuple[CandidateEvidence, ...]
     coverage: CoverageV1
+    shared_concepts: SharedConceptsResult | None = None
 
     @property
     def no_evidence(self) -> bool:

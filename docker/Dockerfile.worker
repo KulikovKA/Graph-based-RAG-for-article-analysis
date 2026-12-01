@@ -1,4 +1,4 @@
-FROM python:3.11.16-slim-bookworm
+FROM python:3.11.16-slim-bookworm AS worker-base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -17,3 +17,11 @@ RUN python -m pip install --no-cache-dir --no-deps \
     && python -m pip install --no-cache-dir '.[inference]'
 
 CMD ["python", "-m", "app.workers.bootstrap"]
+
+FROM worker-base AS worker-scv2
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -m pip install --no-cache-dir '.[inference,shared-concepts]'
+
+FROM worker-base AS worker

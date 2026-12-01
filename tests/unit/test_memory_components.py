@@ -371,6 +371,7 @@ def test_worker_retrieval_hit_rechecks_membership_and_generation():
     service.session_factory = Mock()
     service._authorize_cache = Mock()
     service.retrieval = Mock()
+    service.retrieval.shared_concepts = None
     service.retrieval.config.max_features = 8
     data = SimpleNamespace(
         owner_id=uuid4(), conversation_id=uuid4(), query="canary", request_id="request"

@@ -17,6 +17,12 @@ const stages: Record<string, string> = {
   failed: 'Анализ не завершён',
   cancelled: 'Анализ отменён',
 };
+
+const translationErrors: Record<string, string> = {
+  TRANSLATION_VALIDATION_FAILED: 'Перевод изменил важные детали. Переформулируйте запрос или введите его на английском.',
+  TRANSLATION_UNAVAILABLE: 'Локальный переводчик недоступен. Попробуйте позже или введите запрос на английском.',
+  TRANSLATION_DISABLED: 'Перевод отключён. Введите запрос на английском.',
+};
 function Claims({ items, onCitation }: { items: Claim[]; onCitation: (id: string) => void }) {
   return (
     <>
@@ -275,6 +281,9 @@ export function RunView({
         </div>
       )}
       {run.status === 'completed' && <GraphExplorer run={run} onCitation={onCitation} />}
+      {run.status === 'failed' && run.error_code && translationErrors[run.error_code] && (
+        <p role="alert">{translationErrors[run.error_code]}</p>
+      )}
       {run.status === 'completed' && <div className="export-links" aria-label="Скачать отчёт">
         {(['html', 'pdf'] as const).map((format) => <button className="text-button" key={format} onClick={() => {
           setExportError('');

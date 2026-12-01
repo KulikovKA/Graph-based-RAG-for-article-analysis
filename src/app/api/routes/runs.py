@@ -20,6 +20,7 @@ from app.api.projections import public_run, public_snapshot, source_url
 from app.api.routes.conversations import DB, Owner
 from app.api.schemas import EVENT_SCHEMAS
 from app.domain.contracts import EvidenceV1, RunV1
+from app.domain.shared_concepts import SharedConceptsResult
 from app.services.auth import AuthService, Principal
 from app.services.export_report import render_export, render_export_pdf
 from app.services.run_events import RunEventError, RunEventsService, StoredEvent
@@ -37,6 +38,26 @@ def get_run(run_id: UUID, owner: Owner, db: DB) -> RunV1:
     if run is None:
         raise HTTPException(404, "NOT_FOUND")
     return public_run(run)
+
+
+@router.get("/{run_id}/shared-concepts", response_model=SharedConceptsResult)
+def shared_concepts(run_id: UUID, owner: Owner, db: DB, response: Response) -> SharedConceptsResult:
+    run = OwnedRepository(db).get_run(run_id, owner_id=owner.user_id)
+    if run is None or run.status != "completed":
+        raise HTTPException(404, "NOT_FOUND")
+    raw = (run.evidence_snapshot_json or {}).get("shared_concepts_v2")
+    if raw is None:
+        raise HTTPException(404, "NOT_FOUND")
+    try:
+        result = SharedConceptsResult.model_validate(raw)
+        for path in result.paths:
+            for citation in path.evidence:
+                if citation.source_url is not None:
+                    source_url(citation.source_url)
+    except ValueError:
+        raise HTTPException(503, "INVALID_STORED_RESULT") from None
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @router.get(
