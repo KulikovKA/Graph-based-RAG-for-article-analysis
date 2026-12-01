@@ -32,6 +32,12 @@ _RESEARCH_METRICS = {
     "preflight", "discovery", "ner", "re", "er", "embeddings",
     "shared_concepts", "validation", "publish",
 )}
+_CORPUS500_METRICS = {"corpus500_candidates"} | {
+    f"corpus500_{variant}_{metric}"
+    for variant in ("random", "balanced")
+    for metric in ("count", "squared_deviation", *(f"domain_{i}" for i in range(1, 5)))
+}
+_CORPUS500_PARAMS = {"corpus500_month", "seed"}
 _METRICS = {
     "data_expansion": {
         "pages", "revisions", "epo_ops_pages", "epo_ops_revisions", "openalex_pages",
@@ -164,10 +170,14 @@ def validate(
     """Проверить агрегированные поля. Недоступные метрики не передаются как числа."""
     if experiment not in EXPERIMENTS:
         raise ValueError("unknown experiment")
+    allowed_params = _PARAMS[experiment]
     allowed_metrics = _METRICS[experiment]
     if experiment == "data_expansion":
         allowed_metrics = allowed_metrics | _RESEARCH_METRICS
-    for values, allowed in ((params, _PARAMS[experiment]), (metrics, allowed_metrics),
+    if experiment == "data_expansion" and isinstance(params, dict) and params.get("dag_id") == "research_corpus500":
+        allowed_params = allowed_params | _CORPUS500_PARAMS
+        allowed_metrics = allowed_metrics | _CORPUS500_METRICS
+    for values, allowed in ((params, allowed_params), (metrics, allowed_metrics),
                             (tags, _TAGS[experiment])):
         if not isinstance(values, dict) or not all(isinstance(key, str) for key in values):
             raise ValueError("invalid fields")

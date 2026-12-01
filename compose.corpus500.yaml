@@ -1,0 +1,10 @@
+# Подключение к существующему стеку tracking и его LocalExecutor.
+services:
+  airflow-scheduler:
+    environment:
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+    volumes:
+      - ${RESEARCH_ROOT:-../Graph-RAG-news-analytics-system-RESEARCH}/src:/opt/corpus500-research/src:ro
+      - ${RESEARCH_ROOT:-../Graph-RAG-news-analytics-system-RESEARCH}/data/corpus200/documents.jsonl:/opt/corpus500-research/documents.jsonl:ro
+      - ${RESEARCH_ROOT:-../Graph-RAG-news-analytics-system-RESEARCH}/config/corpus200_manifest.json:/opt/corpus500-research/corpus200_manifest.json:ro
+      - ${CORPUS500_ROOT:-./data/corpus500}:/opt/corpus500-output
