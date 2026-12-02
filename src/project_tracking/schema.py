@@ -97,7 +97,7 @@ _ENUMS = {
         "invalid_document", "revision_changed", "source_limit", "invalid_progress",
         "interval_page_limit",
         "increment_failed", "append_budget", "neo4j_memory", "resource_budget",
-        "paired_pdf_shortfall", "re_span_alignment", "re_token_budget", "document_worker_failed",
+        "paired_pdf_shortfall", "paired_source_invalid", "re_span_alignment", "re_token_budget", "document_worker_failed",
     },
     "qa_status": {"passed", "failed", "NOT_AVAILABLE"},
     "ack_status": {"passed", "failed", "NOT_AVAILABLE"},
@@ -193,6 +193,13 @@ def validate(
             and params.get("dag_id") in {
                 "research_corpus500_random", "research_corpus500_balanced"}):
         allowed_metrics = allowed_metrics | _CORPUS500_GRAPH_METRICS | {"research_batches_complete"}
+    if (experiment == "data_expansion" and isinstance(params, dict)
+            and params.get("dag_id") in {
+                "research_corpus500_paired_abstract", "research_corpus500_paired_fulltext"}):
+        allowed_metrics = allowed_metrics | _CORPUS500_GRAPH_METRICS | {
+            "research_batches_complete", "research_prepared_documents", "research_processed_pdfs",
+            "research_input_tokens", "research_prepare_seconds", "research_mentions_total",
+        }
     if (experiment == "data_expansion" and isinstance(params, dict)
             and params.get("dag_id") == "research_corpus500_paired"):
         allowed_params = allowed_params | {"seed"}

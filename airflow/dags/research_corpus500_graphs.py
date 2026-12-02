@@ -2,23 +2,18 @@
 
 import json
 import logging
-import os
 import re
-import signal
-import subprocess
 from datetime import timedelta
 from hashlib import sha256
-from pathlib import Path
 
 from airflow import DAG
 from airflow.exceptions import AirflowFailException
 from airflow.operators.python import PythonOperator
 from pendulum import datetime
 
+from corpus500_graph_runtime import PHASES, POOL, ROOT, checked, run_child
+
 LOG = logging.getLogger(__name__)
-ROOT = Path("/opt/research")
-POOL = "research_corpus500_heavy"
-PHASES = ("ner", "re", "er", "embeddings", "shared_concepts", "validation", "publish")
 
 
 def configuration(conf):
@@ -36,17 +31,6 @@ def configuration(conf):
     ):
         raise AirflowFailException("invalid_scope")
     return smoke, stop
-
-
-def checked(path):
-    value = json.loads(path.read_text(encoding="utf-8"))
-    checksum = value.pop("checksum")
-    raw = json.dumps(
-        value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-    )
-    if sha256(raw.encode()).hexdigest() != checksum:
-        raise ValueError("Invalid report checksum")
-    return value
 
 
 def tracking(corpus, namespace, succeeded, dag_run, ti):
@@ -135,57 +119,14 @@ def build(corpus, dag_run, ti):
         args.extend(("--smoke", smoke))
     if stop:
         args.extend(("--stop-after", stop))
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if key
-        in {"PATH", "HOME", "LANG", "TZ", "NEO4J_USER", "NEO4J_PASSWORD", "SCV2_CHECKPOINT_DIR"}
-    }
-    env.update(
-        PYTHONPATH=str(ROOT / "src"),
-        PYTHONUTF8="1",
-        PYTHONUNBUFFERED="1",
-        HF_HUB_OFFLINE="1",
-        TRANSFORMERS_OFFLINE="1",
-        TOKENIZERS_PARALLELISM="false",
-        OMP_NUM_THREADS="2",
-        MKL_NUM_THREADS="2",
-        OPENBLAS_NUM_THREADS="2",
-        GIT_CONFIG_COUNT="1",
-        GIT_CONFIG_KEY_0="safe.directory",
-        GIT_CONFIG_VALUE_0=str(ROOT),
-    )
     succeeded = False
     LOG.warning("ПРЕДУПРЕЖДЕНИЕ: СБОРКА %s МОЖЕТ ЗАНЯТЬ ДЛИТЕЛЬНОЕ ВРЕМЯ", namespace)
-    with subprocess.Popen(
-        args,
-        cwd=ROOT,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        bufsize=1,
-        start_new_session=True,
-    ) as child:
-        try:
-            for line in child.stdout:
-                clean = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", line).strip()
-                if clean:
-                    LOG.info("Corpus500 %s", clean)
-            if child.wait() != 0:
-                raise AirflowFailException("increment_failed")
-            succeeded = True
-        finally:
-            if child.poll() is None:
-                os.killpg(child.pid, signal.SIGTERM)
-                try:
-                    child.wait(timeout=20)
-                except subprocess.TimeoutExpired:
-                    os.killpg(child.pid, signal.SIGKILL)
-                    child.wait()
-            tracking(corpus, namespace, succeeded, dag_run, ti)
+    try:
+        if run_child(args, LOG) != 0:
+            raise AirflowFailException("increment_failed")
+        succeeded = True
+    finally:
+        tracking(corpus, namespace, succeeded, dag_run, ti)
 
 
 def make_dag(corpus):
