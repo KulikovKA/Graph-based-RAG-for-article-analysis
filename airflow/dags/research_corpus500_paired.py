@@ -17,6 +17,8 @@ from airflow.utils.trigger_rule import TriggerRule
 from pendulum import datetime
 
 DAG_ID = "research_corpus500_paired"
+RECOVERY_RUN = "paired_full_001"
+RECOVERY_VERSION = "paired-recovery-v2"
 ROOT = Path("/opt/research")
 SOURCE = Path("/opt/corpus500-output")
 STAGES = (
@@ -52,6 +54,9 @@ def run_key(dag_run):
 def research_stage(stage, dag_run):
     conf = configuration(dag_run.conf or {})
     folder = SOURCE / "paired" / run_key(dag_run)
+    recovery = dag_run.run_id == RECOVERY_RUN and stage in {"download_pdfs", "export_pairs", "verify_pairs"}
+    module = "cgraph.corpus500_paired_recovery" if recovery else "cgraph.corpus500_paired"
+    baseline = [str(ROOT / "data/corpus200/documents.jsonl"), str(ROOT / "config/corpus200_manifest.json")]
     env = {
         key: value
         for key, value in os.environ.items()
@@ -70,11 +75,12 @@ def research_stage(stage, dag_run):
             "/opt/research-venv/bin/python",
             "-u",
             "-m",
-            "cgraph.corpus500_paired",
+            module,
             stage,
             str(folder),
             str(SOURCE),
             str(ROOT / "config/corpus500_graph_inputs.json"),
+            *(baseline if recovery else ()),
             "--conf",
             json.dumps(conf),
         ],
@@ -107,10 +113,13 @@ def research_stage(stage, dag_run):
 
 def log_mlflow(dag_run, ti):
     from project_tracking.client import record
+    from project_tracking.schema import CORPUS500_PDF_FAILURE_CODES
 
     conf = configuration(dag_run.conf or {})
     key = run_key(dag_run)
     folder = SOURCE / "paired" / key
+    if dag_run.run_id == RECOVERY_RUN:
+        folder /= RECOVERY_VERSION
     manifest_path = folder / "manifest.json"
     verified = dag_run.get_task_instance("verify_pairs")
     succeeded = verified is not None and verified.state == "success" and manifest_path.is_file()
@@ -124,6 +133,8 @@ def log_mlflow(dag_run, ti):
         "config_hash": sha256(json.dumps(conf, sort_keys=True).encode()).hexdigest(),
     }
     metrics = {"stages_succeeded": int(succeeded), "stages_failed": int(not succeeded)}
+    error_code = "none" if succeeded else "source_unavailable"
+    failure_reasons = {}
     if succeeded:
         raw = manifest_path.read_bytes()
         manifest = json.loads(raw)
@@ -131,6 +142,7 @@ def log_mlflow(dag_run, ti):
         for metric, value in manifest["statistics"].items():
             if isinstance(value, int | float):
                 metrics[f"paired_{metric}"] = value
+        failure_reasons = manifest["statistics"].get("failure_reasons", {})
         for prefix, field in (
             ("paired_domain", "domains"),
             ("paired_candidate_domain", "candidate_domains"),
@@ -140,8 +152,21 @@ def log_mlflow(dag_run, ti):
             {f"paired_{stage}_seconds": value for stage, value in manifest["stage_seconds"].items()}
         )
     else:
-        # При отказе сохраняется эксплуатационный факт ошибки; неполный корпус не принимается.
         metrics["research_errors"] = 1
+        path = folder / "recovery_progress.json"
+        if path.is_file():
+            envelope = json.loads(path.read_text(encoding="utf-8"))
+            partial = envelope["payload"]
+            canonical = json.dumps(partial, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n"
+            if sha256(canonical.encode()).hexdigest() != envelope["sha256"]:
+                raise AirflowFailException("invalid_progress")
+            for name in ("succeeded", "attempted", "failed", "candidates"):
+                metrics[f"paired_{name}"] = partial[name]
+            error_code = partial["error_code"]
+            failure_reasons = partial["failure_reasons"]
+            LOG.info("Paired progress=%s reasons=%s", metrics, failure_reasons)
+    metrics.update({f"paired_failure_{code}": failure_reasons[code]
+                    for code in CORPUS500_PDF_FAILURE_CODES & failure_reasons.keys()})
     status = record(
         "data_expansion",
         f"{key}:complete" if succeeded else f"{key}:failed:{ti.try_number}",
@@ -150,7 +175,7 @@ def log_mlflow(dag_run, ti):
         {
             "stage": "complete" if succeeded else "failed",
             "qa_status": "passed" if succeeded else "failed",
-            "error_code": "none" if succeeded else "source_unavailable",
+            "error_code": error_code,
         },
         status="FINISHED" if succeeded else "FAILED",
     )

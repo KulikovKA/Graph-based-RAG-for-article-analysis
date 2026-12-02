@@ -1,6 +1,7 @@
 """Проверки нового DAG в настоящем Airflow, без скачивания корпуса."""
 
 import json
+from hashlib import sha256
 import os
 import tempfile
 import unittest
@@ -116,6 +117,37 @@ class PairedDagTest(unittest.TestCase):
                     operation(run, SimpleNamespace(try_number=2))
                 self.assertEqual(record.call_args.kwargs["status"], "FAILED")
                 validate(record.call_args.args[0], *record.call_args.args[2:])
+
+    def test_existing_run_uses_recovery_and_logs_checked_partial_progress(self):
+        task = self.dag.get_task("download_pdfs")
+        run = SimpleNamespace(run_id="paired_full_001", conf={},
+                              get_task_instance=lambda _: SimpleNamespace(state="upstream_failed"))
+        child = MagicMock(stdout=iter([]))
+        child.wait.return_value = child.poll.return_value = 0
+        with patch("subprocess.Popen") as popen:
+            popen.return_value.__enter__.return_value = child
+            task.python_callable(dag_run=run, **task.op_kwargs)
+        args = popen.call_args.args[0]
+        self.assertIn("cgraph.corpus500_paired_recovery", args)
+        self.assertIn("/opt/research/data/corpus200/documents.jsonl", args)
+
+        operation = self.dag.get_task("mlflow_logging").python_callable
+        with tempfile.TemporaryDirectory() as temp, patch(
+            "project_tracking.client.record", return_value="delivered"
+        ) as record, patch.dict(operation.__globals__, SOURCE=Path(temp)):
+            folder = Path(temp) / "paired" / operation.__globals__["run_key"](run) / "paired-recovery-v2"
+            folder.mkdir(parents=True)
+            payload = dict(succeeded=416, attempted=647, failed=231, candidates=647,
+                           failure_reasons={"http_unavailable": 120}, error_code="paired_pdf_shortfall")
+            digest = sha256((json.dumps(payload, sort_keys=True) + "\n").encode()).hexdigest()
+            (folder / "recovery_progress.json").write_text(json.dumps({"payload": payload, "sha256": digest}))
+            with self.assertRaisesRegex(AirflowFailException, "paired_not_verified"):
+                operation(run, SimpleNamespace(try_number=2))
+            experiment, _, params, metrics, tags = record.call_args.args
+            validate(experiment, params, metrics, tags)
+            self.assertEqual(metrics["paired_succeeded"], 416)
+            self.assertEqual(metrics["paired_failure_http_unavailable"], 120)
+            self.assertEqual(tags["error_code"], "paired_pdf_shortfall")
 
 
 if __name__ == "__main__":

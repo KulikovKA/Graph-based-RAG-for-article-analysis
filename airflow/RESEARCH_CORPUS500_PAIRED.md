@@ -47,7 +47,7 @@ docker exec article-tracking-airflow-scheduler-1 airflow dags unpause research_c
 docker exec article-tracking-airflow-scheduler-1 python -c "import subprocess,json; from datetime import datetime,timedelta,timezone; subprocess.run(['airflow','dags','trigger','research_corpus500_paired','--run-id','paired_smoke_new','--exec-date',(datetime.now(timezone.utc)-timedelta(minutes=2)).isoformat(),'--conf',json.dumps(dict(smoke=True,seed=5002026,workers=2))],check=True)"
 
 # Полный запуск: выполняется пользователем отдельно, не является smoke-тестом.
-docker exec article-tracking-airflow-scheduler-1 python -c "import subprocess,json; from datetime import datetime,timedelta,timezone; subprocess.run(['airflow','dags','trigger','research_corpus500_paired','--run-id','paired_full_001','--exec-date',(datetime.now(timezone.utc)-timedelta(minutes=2)).isoformat(),'--conf',json.dumps(dict(smoke=False,seed=5002026,workers=2))],check=True)"
+docker exec article-tracking-airflow-scheduler-1 python -c "import subprocess,json; from datetime import datetime,timedelta,timezone; subprocess.run(['airflow','dags','trigger','research_corpus500_paired','--run-id','paired_full_002','--exec-date',(datetime.now(timezone.utc)-timedelta(minutes=2)).isoformat(),'--conf',json.dumps(dict(smoke=False,seed=5002026,workers=2))],check=True)"
 
 docker exec article-tracking-airflow-scheduler-1 airflow tasks states-for-dag-run research_corpus500_paired paired_smoke_new -o json
 ```
@@ -84,6 +84,15 @@ PDF не перераспространяются: лицензии индиви
 в тот же каталог блокируется FileLock. Новый run повторяет свежую проверку API
 и является другим экспериментом. При повреждении данных или изменении кода
 checkpoint отвергается; его нельзя вручную редактировать для продолжения.
+
+Для `paired_full_001` задачи скачивания, экспорта и проверки используют
+`paired-recovery-v2` внутри существующего каталога запуска. Первые 416 PDF
+образуют проверенный префикс. Остальные позиции заполняются через повтор
+временных ошибок, новые OA-локации и резерв из замороженной месячной
+популяции с исключением Corpus200. Манифест восстановления хранит источники,
+порядок и контрольные суммы. При дефиците MLflow получает сохранённый
+частичный прогресс. Порядок, ограничения и команды продолжения закреплены
+в [протоколе восстановления RESEARCH](https://github.com/KulikovKA/Graph-RAG-news-analytics-system-RESEARCH/blob/93fb392b4b861493426e3ed7529430d831f3b7e1/docs/architecture/CORPUS500_RECOVERY.md).
 
 Параллельность PDF по умолчанию 2, максимум 4. Приём строго по перестановке,
 без квот по областям и без дополнительных успешных загрузок после достижения

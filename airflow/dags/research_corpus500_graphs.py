@@ -60,7 +60,14 @@ def tracking(corpus, namespace, succeeded, dag_run, ti):
         if (path := output / f"batch-{batch:02}" / "progress.json").is_file()
     ]
     metrics = {"research_errors": 0 if succeeded else 1}
+    failure_code = "increment_failed"
     if reports:
+        failure = reports[-1].get("failure", {})
+        failure_code = failure.get("code", failure_code)
+        if not succeeded:
+            LOG.info("Corpus500 failed batch=%s details=%s", len(reports), failure)
+        if all("status" in report for report in reports):
+            metrics["research_batches_complete"] = sum(report["status"] == "complete" for report in reports)
         for stage in PHASES:
             for field, suffix in (
                 ("stage_seconds", "seconds"),
@@ -105,7 +112,7 @@ def tracking(corpus, namespace, succeeded, dag_run, ti):
         metrics,
         dict(
             stage="complete" if succeeded else "failed",
-            error_code="none" if succeeded else "increment_failed",
+            error_code="none" if succeeded else failure_code,
         ),
         status="FINISHED" if succeeded else "FAILED",
     )

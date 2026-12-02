@@ -75,6 +75,12 @@ _TAGS = {
     },
     "llm_as_judge": _COMMON_TAGS | {"evaluation_source", "annotation_status"},
 }
+CORPUS500_PDF_FAILURE_CODES = frozenset({
+    "network_error", "http_transient", "http_unavailable", "redirect_url", "html_response",
+    "pdf_size", "pdf_header", "pdf_eof", "pdf_encrypted_or_pages", "pdf_page_size",
+    "invalid_pdf", "duplicate_pdf",
+})
+
 _ENUMS = {
     "source": {"epo_ops", "openalex", "mixed"},
     "split": {"DEV", "HOLDOUT", "CALIBRATION", "SMOKE"},
@@ -91,6 +97,7 @@ _ENUMS = {
         "invalid_document", "revision_changed", "source_limit", "invalid_progress",
         "interval_page_limit",
         "increment_failed", "append_budget", "neo4j_memory", "resource_budget",
+        "paired_pdf_shortfall", "re_span_alignment", "re_token_budget", "document_worker_failed",
     },
     "qa_status": {"passed", "failed", "NOT_AVAILABLE"},
     "ack_status": {"passed", "failed", "NOT_AVAILABLE"},
@@ -185,13 +192,14 @@ def validate(
     if (experiment == "data_expansion" and isinstance(params, dict)
             and params.get("dag_id") in {
                 "research_corpus500_random", "research_corpus500_balanced"}):
-        allowed_metrics = allowed_metrics | _CORPUS500_GRAPH_METRICS
+        allowed_metrics = allowed_metrics | _CORPUS500_GRAPH_METRICS | {"research_batches_complete"}
     if (experiment == "data_expansion" and isinstance(params, dict)
             and params.get("dag_id") == "research_corpus500_paired"):
         allowed_params = allowed_params | {"seed"}
-        allowed_metrics = allowed_metrics | {
+        allowed_metrics = allowed_metrics | {f"paired_failure_{code}" for code in CORPUS500_PDF_FAILURE_CODES} | {
             f"paired_{name}" for name in (
                 "source_count", "candidates", "attempted", "succeeded", "failed",
+                "extension_screened", "preserved_prefix",
                 "http_attempts", "retries", "bytes_received", "pdf_bytes", "success_rate",
                 *(f"domain_{i}" for i in range(1, 5)),
                 *(f"candidate_domain_{i}" for i in range(1, 5)),
