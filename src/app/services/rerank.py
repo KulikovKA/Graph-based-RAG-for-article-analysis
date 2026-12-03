@@ -3,52 +3,19 @@
 from __future__ import annotations
 
 import math
-import re
-import unicodedata
-from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 from app.domain.evidence import CandidateEvidence
-
-TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
-
-
-def _terms(text: str) -> list[str]:
-    normalized = unicodedata.normalize("NFKC", text).casefold()
-    return [item for item in TOKEN_RE.findall(normalized) if len(item) > 1]
+from app.services.retrieval_primitives import TOKEN_RE as TOKEN_RE
+from app.services.retrieval_primitives import _terms as _terms
+from app.services.retrieval_primitives import lexical_scores as lexical_scores
 
 
 @dataclass(frozen=True)
 class RankedCandidate:
     candidate: CandidateEvidence
     score: float
-
-
-def lexical_scores(query: str, documents: Sequence[str]) -> list[float]:
-    """Small BM25 implementation used as the compact CPU baseline/fallback."""
-    query_terms = _terms(query)
-    tokenized = [_terms(document) for document in documents]
-    if not tokenized:
-        return []
-    average_length = sum(map(len, tokenized)) / len(tokenized) or 1.0
-    document_frequency = Counter(term for doc in tokenized for term in set(doc))
-    scores: list[float] = []
-    for tokens in tokenized:
-        frequencies = Counter(tokens)
-        length = len(tokens)
-        score = 0.0
-        for term in query_terms:
-            frequency = frequencies[term]
-            if not frequency:
-                continue
-            inverse = math.log(1 + (len(tokenized) - document_frequency[term] + 0.5)
-                               / (document_frequency[term] + 0.5))
-            score += inverse * frequency * 2.2 / (
-                frequency + 1.2 * (0.25 + 0.75 * length / average_length)
-            )
-        scores.append(score)
-    return scores
 
 
 def _ordered(

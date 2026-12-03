@@ -32,6 +32,7 @@ from app.integrations.qdrant import QdrantIndex, VectorHit
 from app.integrations.shared_concepts import SharedConceptsSearch
 from app.integrations.translation import detect_language
 from app.services.indexing import IndexingService
+from app.services.retrieval_primitives import rrf_contribution
 from app.storage.models import (
     DocumentRevision,
     EvidenceChunk,
@@ -165,7 +166,7 @@ def reciprocal_rank_fusion(
             if key in seen_in_list:
                 continue
             seen_in_list.add(key)
-            contribution = 1.0 / (k + rank)
+            contribution = rrf_contribution(rank, k)
             scores[key] += contribution
             channels[key].update(item.channels)
             chunk_key = (key, item.chunk_id)
