@@ -1,6 +1,6 @@
 # План реализации дипломного проекта
 
-Рабочий backlog следует [окончательному плану](docs/FINAL_PROJECT_PLAN.md) и [новым ADR](docs/DECISIONS.md#adr-013--собственный-graph-rag-и-перенос-из-research). С 18.12.2026 порядок интеграции и границы переносимого retrieval определяет [аудит MAIN-INT-001](docs/MAIN_INT_001.md). Выполненные задачи и отчёты сохранены в истории ниже. P0 входит в MVP, P1 относится к приёмке финальной версии или внешнему показу. Для APP-UI-001, APP-EXPORT-001 и EVAL-002 выделены промежуточные проверки MVP. Полная карточка закрывается после расширенной приёмки финальной версии.
+Рабочий backlog следует [окончательному плану](docs/FINAL_PROJECT_PLAN.md), [ADR-018](docs/DECISIONS.md#adr-018--миграция-готового-corpus200-и-профиля-h4) и [MAIN-INT-002](docs/MAIN_INT_002.md). Initial KB — точный готовый Corpus200 COMP-RET-012. MAIN-INT-001 сохраняется как исторический аудит. P0 входит в MVP, P1 относится к расширенной приёмке финальной версии или внешнему показу. Для APP-UI-001, APP-EXPORT-001, EVAL-002 и TEST-001 выделены промежуточные проверки MVP. Полная карточка закрывается после расширенной приёмки.
 
 ## Активная сводка и зависимости
 
@@ -9,17 +9,18 @@
 | ID | Направление | Приоритет | Hard | Статус |
 | --- | --- | --- | --- | --- |
 | MAIN-INT-001 | INTEGRATION | P0 | — | выполнено |
-| RES-EVAL-001 | RESEARCH | P0 | — | в работе (retrieval опубликован, остальные критерии открыты) |
+| MAIN-INT-002 | INTEGRATION | P0 | — | выполнено (аудит и план миграции) |
+| RES-EVAL-001 | RESEARCH | P1 | — | в работе (retrieval опубликован, расширенная оценка открыта) |
 | RES-KG-001 | RESEARCH | P0 | — | допуск KG/retrieval выполнен |
-| RES-AGENT-001 | RESEARCH | P0 | — | ожидает |
+| RES-AGENT-001 | RESEARCH | P1 | — | ожидает (дополнительная стратегия) |
 | INT-KG-001 | INTEGRATION | P0 | — | готова к началу (/1) |
-| INT-RET-001 | INTEGRATION | P0 | INT-KG-001 | в работе |
+| CORPUS-001 | INTEGRATION | P0 | INT-KG-001 | ожидает staging импорта |
+| INT-RET-001 | INTEGRATION | P0 | CORPUS-001 | частичная прежняя реализация, ожидает H4 и FROZEN |
 | INT-GROQ-001 | INTEGRATION | P0 | — | в работе |
-| INT-LR-001 | INTEGRATION | P1 | — | ожидает |
-| CORPUS-001 | INTEGRATION | P0 | — | в работе |
+| INT-LR-001 | INTEGRATION | P1 | INT-RET-001, TEST-001 (MVP) | ожидает retirement после G-MVP и backup |
 | APP-CHAT-001 | APPLICATION | P0 | — | выполнено |
 | APP-GUARD-001 | APPLICATION | P0 | — | в работе |
-| APP-AIR-001 | APPLICATION | P0 | — | в работе |
+| APP-AIR-001 | APPLICATION | P0 | INT-RET-001 | в работе, новый product increment ожидает переноса |
 | APP-MEM-001 | APPLICATION | P0 | — | в работе |
 | APP-AGENT-001 | APPLICATION | P0 | — | ожидает |
 | APP-GRAPH-001 | APPLICATION | P0 | — | в работе |
@@ -28,68 +29,49 @@
 | OBS-001 | APPLICATION | P0 | — | ожидает |
 | EVAL-002 | APPLICATION | P0 | — | ожидает |
 | AUTH-002 | APPLICATION | P1 | — | ожидает внешнего доступа |
-| TEST-001 | APPLICATION | P1 | — | ожидает |
+| TEST-001 | APPLICATION | P0 (MVP) / P1 (финал) | — | ожидает |
 | REL-001 | APPLICATION | P1 | — | ожидает |
 
-Сводка включает **22 карточки**, из них 19 открыты. MAIN-INT-001 фиксирует срез MAIN `79dc1df`, сравнительной ветки `7cd7465` и RESEARCH `9ae7ec9`. RES-KG-001 допущен в объёме проверенной исследовательской цепочки. RET benchmark COMP-RET-012 завершён, выбор Hybrid Graph/H4 и Hybrid закреплён для переноса; продуктовые I-* и G-* остаются открыты. RES-EVAL-001 сохраняет прикладной tracking и проверку Judge, RES-AGENT-001 — отдельную агентную часть. Результаты более ранней проверки MAIN, включая APP-CHAT-001, зафиксированы в [SDD-отчёте](docs/SDD_VERIFICATION_REPORT.md#повторная-верификация-main).
+Сводка включает **23 карточки**, из них 19 открыты. MAIN-INT-002 проверил исходники, исходный Corpus200 graph/index/catalog, 32/32 file hashes, 9613 узлов, 34845 связей, 200 документов и 271 чанк. RES-KG-001 допущен в пределах проверенной цепочки. COMP-RET-012 завершён. Базовые retrieval профили Hybrid Graph/H4 и Hybrid закреплены, дополнительное исследование RES-AGENT-001 и расширенная оценка RES-EVAL-001 вынесены за MVP. Продуктовые I-* и G-* открыты. Результаты более ранней проверки MAIN, включая APP-CHAT-001, зафиксированы в [SDD-отчёте](docs/SDD_VERIFICATION_REPORT.md#повторная-верификация-main).
 
-**Следующая задача — INT-KG-001/1.** Сопоставление schema/provenance, создание версии продуктовой проекции V2, малый новый fixture и exact read-back с изоляцией. Подробный результат, зависимости и критерии P1–P10 приведены в [MAIN-INT-001, этапы интеграции](docs/MAIN_INT_001.md#5-design--tasks--последовательность-интеграции) и [протокол паритета](docs/MAIN_INT_001.md#6-taskstests--протокол-паритета).
+**Следующая задача — INT-KG-001/1 (M1).** Подготовить проверяемый пакет миграции и staging Neo4j V2 на независимом MAIN volume. Backup, source inventory, pinned manifest и exact read-back с сохранением source IDs, 9613/34845, catalog hash, отсутствие dangling references и source writes; тест повторного импорта/сбоя. [Точная постановка](docs/MAIN_INT_002.md#8-блокеры-и-первая-задача-миграции). CORPUS-001 отвечает за следующий PG/Qdrant/FP64 шаг. В текущем аудите эти операции не выполнялись.
 
 | Этап | Последовательность P0 | Выход |
 | --- | --- | --- |
-| 1. Графовая архитектура | INT-KG-001/1 схема и provenance → /2 E3/RelEx/ER → /3 SCV2 и publish → CORPUS-001, APP-AIR-001 | Новый изолированный продуктовый KG, I-CORPUS, I-AIR |
-| 2. Retrieval и аппаратное ускорение | INT-RET-001/1 BM25/RRF primitives, E5 ONNX, Hy-MT3 Vulkan/C2 → /2 Hybrid и Hybrid Graph → /3 context/sources | Паритет P5–P10, H4 smoke, I-KG |
-| 3. LLM и генерация | INT-GROQ-001 + APP-GUARD-001 → APP-AGENT-001 + APP-MEM-001 | I-SEC, I-AGENT, I-MEM |
-| 4. Интерфейс и сквозное MVP | APP-GRAPH-001 → APP-UI-001 + APP-EXPORT-001 → EVAL-002, OBS-001 и MVP slice TEST-001 | I-UI, I-EVAL, I-OBS, G-MVP при выполнении критериев |
+| 1. Миграция | INT-KG-001/1 source freeze, backup, graph/catalog → CORPUS-001/1 PG, /2 Qdrant/FP64, /3 staged generation | I-CORPUS staging, V1–V6 subset, exact Corpus200 |
+| 2. Модели и H4 | INT-RET-001/1 существующие E5 ONNX, Hy-MT3 native Vulkan, C2, model/runtime smoke | H4 readiness, P5/P7 |
+| 3. Retrieval | INT-RET-001/2 Hybrid/Hybrid Graph FROZEN → /3 context/source mapping | I-KG, P6/P8–P10 |
+| 4. Пополнение KG | APP-AIR-001/1 E3/RelEx/ER/E5/SCV2 ядра → /2 incremental product DAG | I-AIR, restore каталога и add-only pilot |
+| 5. Генерация | INT-GROQ-001 + APP-GUARD-001 → APP-AGENT-001 + APP-MEM-001 | I-SEC, I-AGENT, I-MEM |
+| 6. Интерфейс | APP-GRAPH-001 → APP-UI-001 + APP-EXPORT-001 | I-UI, live Explorer и Agent |
+| 7. MVP и переключение | EVAL-002, OBS-001, TEST-001 MVP → M5 switch | V1–V9, I-EVAL, I-OBS, G-MVP |
 
-Подзадачи переиспользуют существующие карточки. Компонентная подготовка на fixtures возможна до live integration соответствующего этапа. Четыре этапа задают последовательность соединения реальных компонентов. LEGACY INT-LR-001, полный TEST-001 и остальные P1 выполняются по действующим gates.
+Подзадачи принадлежат существующим карточкам. Их критерии V1–V9, порядок M1–M5, фиксированные 9 CALIBRATION ID и 18 context digests приведены в [MAIN-INT-002](docs/MAIN_INT_002.md). Можно заранее готовить компонентные fixtures и API/guard/UI contracts. Семь этапов определяют последовательность реального соединения. P1 и legacy retirement не блокируют MVP. Corpus500, NPU, расширенная мультиагентность и дополнительные retrieval benchmark в P0 не входят.
 
 [Третья волна MAIN](docs/SDD_VERIFICATION_REPORT.md#третья-волна-main-2425-ноября-2026) добавила проверки прикладных компонентов и [локального доступа](docs/LOCAL_ADMIN.md). INT-GROQ-001, APP-GUARD-001, APP-MEM-001, APP-EXPORT-001, APP-UI-001, APP-GRAPH-001 и APP-AIR-001 остаются в работе до соответствующей интеграционной приёмки. APP-CHAT-001 выполнена. Для локального входа в продуктовый PostgreSQL остаётся необходим действующий пароль роли. Для live smoke Groq нужен ключ в защищённом окружении.
 
-### DAG начала разработки
+### DAG миграции и интеграционной готовности
 
 ```mermaid
 flowchart LR
-  subgraph R["RESEARCH"]
-    RES_EVAL_001["RES-EVAL-001"]
-    RES_KG_001["RES-KG-001 (допуск)"]
-    RES_AGENT_001["RES-AGENT-001"]
-  end
-  subgraph K["Перенос графа и retrieval"]
-    MAIN_INT_001["MAIN-INT-001 (выполнено)"]
-    INT_KG_001["INT-KG-001"]
-    INT_RET_001["INT-RET-001"]
-    INT_LR_001["INT-LR-001"]
-  end
-  subgraph B["Groq, агент, память и чаты"]
-    INT_GROQ_001["INT-GROQ-001"]
-    APP_AGENT_001["APP-AGENT-001"]
-    APP_GUARD_001["APP-GUARD-001"]
-    APP_MEM_001["APP-MEM-001"]
-    APP_CHAT_001["APP-CHAT-001"]
-  end
-  subgraph D["Данные и Airflow"]
-    CORPUS_001["CORPUS-001"]
-    APP_AIR_001["APP-AIR-001"]
-  end
-  subgraph U["API графа, интерфейс и экспорт"]
-    APP_GRAPH_001["APP-GRAPH-001"]
-    APP_UI_001["APP-UI-001"]
-    APP_EXPORT_001["APP-EXPORT-001"]
-  end
-  subgraph V["Оценка, наблюдаемость и подготовка выпуска"]
-    EVAL_002["EVAL-002"]
-    OBS_001["OBS-001"]
-    AUTH_002["AUTH-002"]
-    TEST_001["TEST-001"]
-    REL_001["REL-001"]
-  end
-  RES_KG_001 --> INT_KG_001
-  MAIN_INT_001 --> INT_KG_001
-  INT_KG_001 --> INT_RET_001
+  RES["RES-KG-001 / COMP-RET-012 (допуск)"] --> AUD["MAIN-INT-002 (выполнено)"]
+  AUD --> KG["INT-KG-001: graph, catalog"]
+  KG --> CORP["CORPUS-001: PG, Qdrant, FP64 staging"]
+  CORP --> H4["INT-RET-001/1: H4"]
+  H4 --> RET["INT-RET-001/2–3: FROZEN retrieval"]
+  RET --> AIR["APP-AIR-001: инкремент"]
+  AIR --> GEN["INT-GROQ-001 + APP-GUARD-001"]
+  GEN --> AG["APP-AGENT-001 + APP-MEM-001"]
+  CHAT["APP-CHAT-001 (выполнено)"] --> AG
+  AG --> GRAPH["APP-GRAPH-001"]
+  GRAPH --> UI["APP-UI-001 + APP-EXPORT-001"]
+  UI --> MVP["EVAL-002 + OBS-001 + TEST-001 MVP"]
+  MVP --> CUT["G-MVP: switch"]
+  CUT --> LEG["INT-LR-001: retirement"]
+  CUT --> FINAL["Расширенная приёмка, AUTH-002, REL-001"]
 ```
 
-INT-KG-001 получает из RES-KG-001 и MAIN-INT-001 утверждённый профиль, версии, манифесты и план проверки. INT-RET-001 переносит семантику поиска по сопоставленным ключам, направлениям рёбер и provenance, проверенным INT-KG-001 в отдельной проекции. Подготовка общих API, тестовых DTO и shell-логики на fixtures доступна независимо. AUTH-002 остаётся ограничен доступностью внешнего стенда.
+INT-KG-001 получает запечатанный Corpus200 и техническое решение MAIN-INT-002. CORPUS-001 использует проверенную новую графовую проекцию и mappings; INT-RET-001 подключает staged generation и H4. Стрелки DAG означают порядок интеграции реальных компонентов, колонка Hard — обязательные предшественники реализации. RES-EVAL-001/RES-AGENT-001 остаются самостоятельными исследовательскими задачами P1. AUTH-002 ограничен доступностью внешнего стенда.
 
 ### Integration gates
 
@@ -97,23 +79,23 @@ INT-KG-001 получает из RES-KG-001 и MAIN-INT-001 утверждённ
 
 | Проверка | Что соединяется и когда | Приёмка совместимости |
 | --- | --- | --- |
-| I-RES — исследовательская воспроизводимость | RES-EVAL-001 + RES-KG-001 + RES-AGENT-001. Первые прогоны KG и агента используют существующий baseline и общий manifest; публикация сравнения идёт после сверки профилей и tracking | Одинаковые snapshot, split, query budgets и provenance. Парное сравнение агента с закреплённым профилем, ручная калибровка и безопасные метрики/артефакты в MLflow. Временный сбой tracking сохраняет локальный отчёт и статус ожидания загрузки |
-| I-KG — общая поисковая цепочка | INT-KG-001 + INT-RET-001 после переноса контрактов | P1–P10 из MAIN-INT-001, Hybrid и Hybrid Graph по FROZEN параметрам, H4 runtime smoke, linking, bounded BFS, path ranking, fusion и exact packed evidence. Расширение vector-hit → revision → graph seed тестируется как отдельная политика. Ошибка сопоставления исключает факт, исторический run и откат продолжают работать |
-| I-CORPUS — подключение подготовленных данных | CORPUS-001 + INT-KG-001; INT-GROQ-001 нужен при проверке LLM-экстрактора | Новый разрешённый продуктовый снимок MAIN с зафиксированными ID, ревизиями и хешами, отдельный от research corpus. Чанки, provenance, две проекции, идемпотентность и восстановление после одного ACK. Подтвердить EPO/OpenAlex на доступном разрешённом входе, явно отразить непроверенное покрытие |
-| I-AIR — обновление опубликованного поколения | APP-AIR-001 + I-CORPUS | На обоих source adapters проверить инкремент, повтор интервала, replay/outbox и частичный сбой. Защищённые учётные данные, allowlist источников, пределы внешних вызовов, проверка нормализации и provenance, два ACK и безопасность офлайн-извлечения. Онлайн-защиты агента не блокируют разработку и тест DAG на fixtures |
+| I-RES — исследовательская воспроизводимость (P1) | RES-EVAL-001 + RES-KG-001 + RES-AGENT-001; retrieval часть уже опубликована | Дополнительное парное сравнение агентной стратегии с закреплённым профилем, ручная калибровка и безопасные метрики/артефакты в MLflow. Одинаковые snapshot/split/budgets, provenance; сбой tracking сохраняет локальный отчёт. Не является предшественником MVP |
+| I-KG — общая поисковая цепочка | I-CORPUS staging + INT-RET-001 | P5–P10 MAIN-INT-001 и V5/V7 MAIN-INT-002. FROZEN Hybrid/Hybrid Graph, exact FP64, H4, linking/BFS/ranking/fusion, exact packed context. Никакого скрытого rerank/extra filter/trim. Расширение vector-hit seeds относится к отдельной политике после паритета |
+| I-CORPUS — подготовка готового Corpus200 | INT-KG-001 + CORPUS-001 | V1–V6: отдельный Neo4j store, 9613/34845 exact source, 988 concepts, 12914 memberships, 200 doc/revision mappings, 271 chunk и Qdrant E5 + lossless FP64, verified backup/replay/ACK. Candidate generation stage ready, current переключается в G-MVP |
+| I-AIR — обновление опубликованного поколения | APP-AIR-001 + I-CORPUS + I-KG | Восстановление исходного каталога, E3/RelEx/ER/E5/SCV2, инкремент нового разрешённого OpenAlex abstract, повтор, empty delta, partial fail, source/provenance checks, два ACK. Initial Corpus200 сохраняется immutable. EPO/fulltext coverage — расширение |
 | I-SEC — граница Groq и инструментов | APP-GUARD-001 + INT-GROQ-001, до использования реального пользовательского контекста | Согласие и минимизация, redaction, strict args, allowlist/ownership, version scoping и единый бюджет с retries. Негативные тесты injection, SSRF, произвольных запросов к БД, утечек, timeouts и запоздалых ответов |
-| I-AGENT — рабочий маршрут ассистента | APP-AGENT-001 + I-RES + I-KG + I-SEC | Подключить утверждённую стратегию, live-совместимые Groq, guards и retrieval. Проверить bounded tools, evidence/provenance, безопасный fallback, cancel/lease fencing и SSE. Базовый follow-up использует существующий snapshot |
-| I-MEM — память и кэши | APP-MEM-001 + APP-CHAT-001 + APP-AGENT-001 + APP-GRAPH-001 + I-KG + I-SEC | History/context/summary после перезапуска; подключить retrieval/rerank/graph caches и агентную память. Проверить старые версии, пересчёт при смене признака, chat/tenant isolation, удаление, cache invalidation и недоступность Redis |
+| I-AGENT — рабочий маршрут ассистента | APP-AGENT-001 + I-KG + I-SEC | Один bounded Planner → frozen retrieval → Analyst с источниками. Live-compatible Groq, guards, exact evidence, partial/no-evidence, cancel/lease fencing, SSE и fallback. Базовый follow-up использует существующий snapshot |
+| I-MEM — память и кэши | APP-MEM-001 + APP-CHAT-001 + APP-AGENT-001 + I-KG + I-SEC | History/context/summary после restart, versioned retrieval cache, historical follow-up, chat isolation, cache invalidation и недоступность Redis. Explorer cache проверяется на I-UI |
 | I-UI — Explorer, ассистент и экспорт | APP-GRAPH-001 + APP-UI-001 + APP-CHAT-001 + APP-EXPORT-001 + I-AGENT + I-MEM | Сверить Graph/Run/Source DTO, scoped cursors, evidence и передачу контекста. Подключить UI-кнопку к авторизованному backend-экспорту и проверить desktop/mobile. Приёмка MVP и финала различается по [FINAL_PROJECT_PLAN](docs/FINAL_PROJECT_PLAN.md#этапы-и-приёмка) |
-| I-EVAL — оценка рабочих pipeline | EVAL-002 + I-AGENT + I-CORPUS | Четыре режима на одном snapshot и cases, воспроизводимый manifest, Groq Judge с ручной проверкой, citations/faithfulness, follow-up, latency, usage и стоимость. Пилот для MVP, закрытый split и полный отчёт для финала. Браузерные измерения относятся к I-UI и G-TEST |
+| I-EVAL — оценка рабочих pipeline | EVAL-002 + I-AGENT + I-CORPUS | 9 фиксированных CALIBRATION ID × 2 профиля, 18 context digests, parity на initial Corpus200. Отдельный малый разрешённый пилот конечных ответов с ручной сверкой citations/faithfulness, follow-up, latency, usage и стоимость. Расширенное сравнение режимов/holdout/Judge относится к P1 |
 | I-OBS — реальные источники метрик | OBS-001 + INT-GROQ-001 + APP-AGENT-001 + APP-AIR-001 + APP-GRAPH-001 + APP-MEM-001 | Вызовы, usage/стоимость, неизвестные значения, latency, graph/retrieval/rerank cache hit/miss, ошибки и Airflow jobs. Сверить фактические события и отсутствие приватных payloads |
-| I-LR — выход из legacy контекста | INT-LR-001 + INT-RET-001 после отдельного аудита адаптера | Целевой pipeline без LightRAG extra, чтение старых записей/snapshots и обратимый переход. Удаление адаптера и wiring только после проверки нового retrieval |
+| I-LR — вывод legacy архитектуры | INT-LR-001 + G-MVP + подтверждённый backup и rollback readiness | Новый pipeline без legacy graph/Qwen index/LightRAG и RESEARCH mounts. Старые snapshots читаются. Retirement старых wiring и строго идентифицированных MAIN-only объектов только после приёмки, backup и проверки отсутствия зависимых references. Общий source Neo4j volume с RESEARCH сохраняется |
 
 ### Release gates
 
 | Проверка | Зависимости приёмки | Условие |
 | --- | --- | --- |
-| G-MVP | I-RES, I-KG, I-CORPUS, I-AIR, I-SEC, I-AGENT, I-MEM, I-UI, I-EVAL и I-OBS в объёме MVP | Оба режима на общем retrieval, сохранённые чаты и версии, проверенные выводы и базовый экспорт. Реальный инкрементальный пилот Airflow с восстановлением, пилот оценки четырёх режимов, ручная проверка Judge, охват защит и эксплуатационная телеметрия |
+| G-MVP | I-KG, I-CORPUS, I-AIR, I-SEC, I-AGENT, I-MEM, I-UI, I-EVAL и I-OBS в объёме MVP, TEST-001 (MVP slice) | V1–V9 MAIN-INT-002 на staged Corpus200, H4 parity, обе формы UI, источники и ручная проверка ответов, инкремент с recovery, сохранённые чаты/версии/экспорт, standalone без RESEARCH. После готовности M5 switch с проверкой rollback и контрольными запросами. I-RES и расширенный benchmark P1 |
 | G-TEST — финальные регрессии | TEST-001 + G-MVP + I-LR + финальные прогоны I-UI, I-EVAL и I-OBS | Реальные Compose и браузер, полный Explorer и PDF, расширенная оценка с holdout, security/red-team, historical replay, cancel/late reply, отказ зависимостей и backup/restore. Закрыть критичные дефекты |
 | G-EXTERNAL — внешний доступ | AUTH-002 + I-SEC + I-UI + I-AIR на проверяемой топологии | Доступ с внешнего узла, доверенный HTTPS, изоляция двух аккаунтов и отсутствие публичных портов внутренних служб. До подтверждения внешний показ закрыт |
 | G-FINAL — публикация релиза | REL-001 + G-TEST + G-EXTERNAL | Версионированные настройки и manifests, clean install, принятое качество и бюджеты, демонстрация обоих режимов и офлайн-обновления, проверенный restore и сверка опубликованного тега |
@@ -154,21 +136,24 @@ G-TEST, G-EXTERNAL и G-FINAL задают приёмку, пока подгот
 - **Проверки.** Чтение закреплённых Git-объектов, совпадение хешей 25/25 COMP-RET-012 и 48/48 COMP-RET-011, 17 unit tests BM25/RRF в сравнительной ветке, read-only host/Docker probe. Модельный inference и продуктовый E2E NOT RUN.
 - **Первая задача интеграции.** INT-KG-001/1. Публикация этого аудита в отдельном документационном коммите MAIN.
 
-### INT-KG-001 — Сопоставление контрактов и проекция Neo4j
+### MAIN-INT-002 — Пересмотр интеграции и подготовка миграции
 
-- **Готова к началу /1.** Декомпозиция [MAIN-INT-001](docs/MAIN_INT_001.md#5-design--tasks--последовательность-интеграции) — /1 минимальный новый namespace, schema/provenance mapping и точный fixture read-back P1; /2 E3/RelEx/ER P2–P3; /3 SCV2 Name/S1 vectors, каталог, publish P4–P5. Существующий PG ingestion, outbox, projection и generation ACK переиспользуются. Для фактического переноса создать/уточнить SPEC INT-KG-001 до runtime изменений. Допуск /1 открывает /2.
+- **Выполнено.** [Инвентаризация и план](docs/MAIN_INT_002.md): точный Corpus200 COMP-RET-012, 32/32 hashes, фактическая общая source Neo4j, переносимый V2 catalog/embeddings, права на тексты, backup/rollback, семь этапов, V1–V9. Миграция, live DB и model inference NOT RUN.
+- **Первый старт:** INT-KG-001/1. Решение владельца разрешает перенос готового Corpus200 локально, остальные исследовательские артефакты и runner исключены.
 
-- **Цель.** Подключить проверенный KG с обратимым переключением и доступными историческими источниками.
-- **Файлы.** `docs/GRAPH_SCHEMA.md`, `docs/DATA_MODEL.md`, `src/app/domain/graph.py`, `src/app/services/graph_index.py`, `src/app/integrations/neo4j.py`, `migrations/`, `tests/integration/test_graph.py`.
-- **Приёмка и тесты.** Матрица типов, направлений, ключей, provenance/offsets, vocab и generations для основной, pilot24 и RESEARCH схем. В отдельной проекции проверить чтение исходной ревизии, отклонение неподдержанных связей, повтор импорта, частичный ACK, откат и исторический run. Зафиксировать лицензию, несовпадения и минимальные fixtures.
+### INT-KG-001 — Миграция графа и каталога Corpus200
+
+- **Готова к началу /1 (M1).** [Первая задача](docs/MAIN_INT_002.md#8-блокеры-и-первая-задача-миграции) — SPEC, исходные pins, live read-only inventory, backup и отдельный MAIN `neo4j-main`/new volume, staged package + idempotent V2 graph/catalog importer. Исходные Neo4j keys, directions, provenance, source generation и catalog не пересчитываются. Изоляция физическая, поскольку legacy и RESEARCH находятся в общем source volume. Старый endpoint сохраняется.
+- **Файлы.** `docs/specs/INT-KG-001.md` (создать при реализации), `docs/GRAPH_SCHEMA.md`, `docs/DATA_MODEL.md`, `src/app/integrations/neo4j.py`, migration module, Compose, tests. Import-only payload, каталог/модели вне Git.
+- **Приёмка.** V1–V3 graph/catalog subset + V6 backup/replay. Exact 9613 nodes/34845 relations, 988 concepts/12914 memberships, original hashes, no dangling/cross-namespace. Source before/after сверяется read-only, restart/retry reproducible. Staging не активируется. Успех открывает CORPUS-001.
 
 ### INT-RET-001 — Linking, обход и ранжирование путей
 
 - **Перенос Shared Concepts V2 и перевод запросов.** [Спецификация](docs/specs/INT-RET-001.md) · [Инструкция и результаты проверки](docs/validation/INT-RET-001/README.md).
-- **Обновлённый целевой профиль.** Частичная прежняя интеграция использует внешний SCV2 top-5 и MarianMT. Выбор COMP-RET-012 — Hybrid Graph (Graph+Dense, H4), быстрый Hybrid (BM25+Dense). /1 избирательно импортировать чистые примитивы MAIN `7cd7465`, подключить E5-small-v2 384D CPU ONNX, Hy-MT3 1.8B Q4_K_M native Vulkan и C2; /2 FROZEN profiles, linking/BFS/ranking/fusion, /3 context и источники, версионированный runtime и cache identity. Прежняя SPEC и отчёт сохраняются как свидетельства своего профиля; уточнить SPEC перед новой реализацией. [Параметры](docs/MAIN_INT_001.md#frozen-параметры-для-переноса) · [H4](docs/MAIN_INT_001.md#4-h4-и-dockerwindows) · [Паритет](docs/MAIN_INT_001.md#6-taskstests--протокол-паритета).
-- **Цель.** Дать обоим режимам общую поисковую цепочку, включая расширение графа от подтверждённых vector-hit revisions.
+- **Обновлённый целевой профиль.** Частичная прежняя интеграция использует внешний SCV2 top-5 и MarianMT. /1 переиспользовать проверенные готовые E5-small-v2 384D ONNX, Hy-MT3 1.8B Q4_K_M native Vulkan, GLiNER weights и C2; принять H4 Linux/Windows smoke. /2 Hybrid Graph (Graph+Dense) и Hybrid (BM25+Dense) через чистые primitives MAIN `7cd7465` и FROZEN kernels с exact FP64; /3 original 8192 E5 context packing, источники, scoped DTO и cache identity. [MAIN-INT-002](docs/MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление). Prerequisite — staged Corpus200 generation (CORPUS-001).
+- **Цель.** Дать обоим режимам одинаковый проверенный retrieval pipeline на готовом Corpus200 без изменений алгоритмической семантики FROZEN.
 - **Файлы.** `src/app/services/retrieval.py`, `src/app/services/rerank.py`, `src/app/services/evidence_pack.py`, доменные порты, Neo4j/Qdrant adapters, `tests/integration/test_retrieval.py`, `tests/unit/test_evidence_pack.py`.
-- **Приёмка и тесты.** Ограниченные seeds/hops/edges и coverage. Сохранить dense по чанкам, лексический канал и дедупликацию. Устаревший seed, навигационное ребро и некорректные offsets не дают доказательства. Сверить результаты по fixtures и проверить возврат к старому профилю на период миграции.
+- **Приёмка и тесты.** P5–P10, V5/V7, 18 context digests по фиксированной выборке, H4 smoke. Устаревший seed, navigation edge и invalid offsets не дают фактического доказательства. Не добавлять reranking документов, extra filtering, feature queries или иной packing в frozen path. Degradation explicit Hybrid, old serving на период rollback. Старый INT-RET-001 spec/validation относятся к прежнему профилю.
 
 ### INT-GROQ-001 — Генеративные роли через Groq
 
@@ -176,16 +161,17 @@ G-TEST, G-EXTERNAL и G-FINAL задают приёмку, пока подгот
 - **Файлы.** `src/app/domain/inference.py`, адаптер Groq в `src/app/integrations/`, `src/app/workers/bootstrap.py`, `eval/judge.py`, `config/models.yaml`, `prompts/`, `compose.yaml`, `tests/contract/test_inference.py`.
 - **Приёмка и тесты.** Роли и capabilities настраиваются, JSON валидируется. Проверить 429/backoff, deadline/cancel/late reply, общий бюджет, usage и происхождение стоимости. Smoke каждой роли только на разрешённых тестовых входах. Отдельно проверить relation classifier и narrative. Целевая сборка работает без локального генеративного endpoint; embeddings и reranker версионируются независимо.
 
-### INT-LR-001 — Безопасное отключение и удаление LightRAG
+### INT-LR-001 — Вывод legacy архитектуры, включая LightRAG
 
-- **Цель.** Вывести legacy канал из приложения с сохранением прошлых свидетельств.
-- **Файлы.** `src/app/integrations/lightrag_adapter.py`, `src/app/services/retrieval.py`, `pyproject.toml`, `compose.yaml`, `tests/integration/test_lightrag.py`, контракт coverage API.
-- **Приёмка и тесты.** Перепись imports, extra, consumers, namespaces и исторических payloads. Проверить основной pipeline при отключении, чтение старых snapshots и чистый запуск без extra. Затем удалить adapter и wiring. ADR, отчёты, история и путь отката сохраняются.
-- **Независимый старт.** Начать с аудита wiring и тестов отключённого канала на существующем retrieval. Фактическое удаление после проверки I-LR с INT-RET-001. Согласовать изменения общих модулей с веткой retrieval.
+- **Цель.** После G-MVP и проверенной migration/rollback вывести старый MAIN graph, Qwen index, LightRAG, старые extractor/rerank и research mounts из текущего product route. Сохранить исторические PG evidence, backups, необходимые версии и rollback. В MVP новый pipeline уже независим от legacy/runtime RESEARCH.
+- **Файлы.** Legacy adapters, `src/app/services/retrieval.py`, `pyproject.toml`, Compose, historical payloads/contracts и tests.
+- **Приёмка.** I-LR, проверка source vs target store, typed inventory по namespace/collection, backup и restore, history, standalone. Очистка данных только после подтверждения migration, сохранности RESEARCH и отсутствия зависимых references. Общий source Neo4j volume не удаляется. Дальнейшая физическая очистка — отдельный идентифицированный шаг после backup и rollback.
 
-### Уточнение CORPUS-001
+### CORPUS-001 — Миграция готовых документов и индекса Corpus200
 
-Статус «в работе» сохранён для **интеграции подготовленного корпуса**. Существующий замороженный снимок и контрольные хеши позволяют разрабатывать адаптацию и проверку импорта сейчас. Целевой прогон проверяет доступ, квоты и покрытие подготовленных данных по EPO/OpenAlex, идемпотентный повтор, изменение одной revision, restart, оба ACK и сохранность предыдущего поколения при частичной записи. Используются имеющиеся адаптеры, `scripts/corpus_backfill.py` и тесты. Обработка ограничивается требуемыми для совместимости ревизиями и проверками. Повторное создание корпуса с нуля исключено. Принятие новой проекции и LLM-экстрактора при необходимости проверяется на I-CORPUS; расписание и DAG принадлежат APP-AIR-001. [Снимок корпуса](docs/analysis/GRAPH_CORPUS_AUDIT/corpus_composition.md) · [Отчёт backfill](docs/validation/CORPUS-001/README.md) · [Micro10](docs/validation/CORPUS-001/micro10/README.md)
+- **Цель.** После INT-KG-001 import exact 200 документов/ревизий, 271 chunk и совместимые векторы из закреплённого Corpus200. /1 PG mapping по source/external ID/revision/text hash, chunk IDs/offsets, сохранить user/chat/run/evidence и старые immutable revisions. /2 Qdrant E5 384 collection импорт из готовых векторов, lossless FP64 dense/name/context arrays; /3 immutable staged generation + обе ACK без public switch. Переиспользовать существующие repositories, но не обычный ingest/backfill, который вызывает rechunk/extraction/embedding.
+- **Приёмка.** V1–V6, exact data/mapping/no dangling, repeat/partial fail, preserve old current pointer, backup. Завершение staging открывает INT-RET-001/1. Публичный switch после всех проверок M5. [Миграция](docs/MAIN_INT_002.md#4-design--минимальная-миграция-и-новая-архитектура).
+- **История.** EPO/OpenAlex backfill и Micro10 остаются проверенным прежним маршрутом, дальнейший EPO scope P1. [Backfill](docs/validation/CORPUS-001/README.md) · [Micro10](docs/validation/CORPUS-001/micro10/README.md).
 
 ## APPLICATION — пользовательские функции и приёмка
 
@@ -204,10 +190,10 @@ G-TEST, G-EXTERNAL и G-FINAL задают приёмку, пока подгот
 
 ### APP-AIR-001 — Инкрементальный Airflow ingestion
 
-- **Цель.** Держать EPO/OpenAlex, граф и векторы актуальными с независимым восстановлением стадий.
-- **Файлы.** Планируемые `airflow/dags/`, `compose.yaml`, `src/app/workers/ingest.py`, адаптеры/outbox, `docs/DEPLOYMENT.md`, `tests/integration/test_ingestion.py` и тесты DAG.
-- **Приёмка и тесты.** Discovery, загрузка, дедуп, chunks, сущности/факты, embeddings, две проекции, контроль и публикация, журнал ошибок. Прогнать повтор интервала и сбой между ACK. Неизменные документы не переиндексируются, онлайн-чат и предыдущее поколение доступны.
-- **Независимый старт.** Использовать EPO/OpenAlex fixtures, ING/outbox и подставные проекторы. Офлайн-защита источников, документов, credentials и стадий ingestion проверяется внутри задачи; публикация из целевого снимка проверяется на I-AIR.
+- **Цель.** После migration и I-KG переносить E3/RelEx/ER/E5/SCV2 ядра для новых документов, не пересчитывать initial Corpus200. /1 восстановление exact catalog/centroids/lineage и алгоритмы инкремента; /2 existing product Airflow source adapters, bounded update/outbox, complete generation и rollback. RESEARCH DAG сохраняют source endpoints.
+- **Файлы.** `airflow/dags/`, `compose.yaml`, `src/app/workers/ingest.py`, product domain kernels, adapters/outbox и tests. В runtime нет research runners/mounts.
+- **Приёмка и тесты.** P2–P4 исходного аудита, V3/V6/V8–V9, I-AIR. Synthetic fixtures, затем малый разрешённый новый OpenAlex abstract; exact spans, membership, repeat, empty delta, partial ACK failure и restore. Immutable initial Corpus200, old serving и исторический snapshot доступны. Изменённые ревизии и EPO/fulltext имеют свои acceptance при расширении scope.
+- **Независимый старт.** E3/RelEx/ER/SCV2 и DAG можно готовить на fixtures, реальные инкременты после migration/parity.
 
 ### APP-MEM-001 — Длинный диалог и кэши стадий
 
@@ -220,7 +206,7 @@ G-TEST, G-EXTERNAL и G-FINAL задают приёмку, пока подгот
 
 - **Цель.** Встроить принятую агентную стратегию в существующие Planner, Analyst и jobs.
 - **Файлы.** `src/app/services/analysis_run.py`, `src/app/services/analyst.py`, tool contracts, `src/app/workers/`, `prompts/`, unit/contract tests.
-- **Приёмка и тесты.** Идея → признаки и запросы → Hybrid → ограниченное расширение → отчёт. Вопрос о сохранённом патенте использует snapshot. Проверить лимиты, отмену, lease fencing, fallback и атомарный replay.
+- **Приёмка и тесты.** Идея → Planner → Frozen Hybrid Graph или Hybrid → exact evidence → Groq Analyst/QA с проверяемыми источниками. Один bounded flow, partial/insufficient evidence, consent, error/degradation. Вопрос о сохранённом источнике использует snapshot. Проверить лимиты, отмену, lease fencing, fallback и атомарный replay. Расширенная стратегия RES-AGENT-001 P1.
 - **Независимый старт.** Использовать текущие Planner, чаты, версии идеи и evidence snapshots. Тестовые provider/retrieval/tool ports позволяют проверять orchestration и replay. Tool dispatcher с первого теста проверяет аргументы, allowlist, scope и budgets; рабочий профиль проверяется на I-SEC, I-AGENT и I-MEM. Переименование и удаление чатов проверяются в совместимых сценариях, когда доступны обе стороны.
 
 ### APP-GRAPH-001 — API самостоятельного Explorer
@@ -249,15 +235,15 @@ G-TEST, G-EXTERNAL и G-FINAL задают приёмку, пока подгот
 | ID | Оставшийся объём и зоны изменений | Приёмка |
 | --- | --- | --- |
 | OBS-001 | `src/app/api/health.py`, общая схема событий API/worker/Airflow и тестовые источники метрик. Groq calls, usage, стоимость, latency, cache hit/miss, ошибки и jobs | Fake-provider и failure tests подтверждают null с причиной, redaction, readiness и degraded. Подключение реальных источников проверяется на I-OBS |
-| EVAL-002 | На существующем `eval/` отдельно готовить кейсы и ручную разметку, метрики и Judge fixtures. Retrieval и агент сравнивать по зафиксированным наблюдениям либо через API/CLI. Пилот для MVP, около 100 кейсов и 70/15/15 для финала | Frozen snapshot, повторяемый manifest, per-case результаты, ручная калибровка живого Groq Judge и метрики стоимости на I-EVAL. Бюджеты согласованы до holdout. Браузерные проверки и UI latency выполняются на I-UI/G-TEST |
+| EVAL-002 | V7 fixed 9 CALIBRATION cases, two retrieval profiles, 18 context digests; отдельный малый MVP pilot конечных ответов. Расширенный набор, другие архитектуры и ручная калибровка Judge для финала | Exact parity, без tuning/Gold в inference. На MVP ручная сверка citations/faithfulness, latency и usage/cost, результат на новом пилоте без claim generalization от старой выборки. P1 — расширенная оценка, holdout и Judge |
 | AUTH-002 | Завершить внешний gate действующей топологии. `Caddyfile`, perimeter checks, `docs/DEPLOYMENT.md`, `tests/security/` | Независимые HTTPS, два аккаунта и только разрешённые порты |
-| TEST-001 | Сквозная проверка в `tests/`, `frontend/tests/browser/`, eval и validation report | Isolation, red-team, restart, invalid evidence, stale cursor, cancel/late reply, regression и restore. Критичные дефекты закрыты |
+| TEST-001 | MVP slice V1–V9 из MAIN-INT-002 и M5 switch/rollback. Сквозная проверка в `tests/`, `frontend/tests/browser/`, eval и validation report; расширенная часть P1 | Standalone без RESEARCH, isolation/source intact, restart/rollback, invalid evidence, stale cursor, cancel/late reply, обе UI точки входа, критичные дефекты закрыты |
 | REL-001 | Версии, clean install/backup и demo. `README.md`, `docs/DEPLOYMENT.md`, Compose и release notes | Воспроизводимый показ обоих режимов, Airflow, истории и отчёта. Метрики, restore и внешний gate пройдены. Тег сверяется с удалённым commit |
 
 ## Этапы и последовательность
 
-1. **F1 — перенос и допуск (этапы 1–2 MAIN-INT-001).** RES-KG-001 и аудит выполнены в указанном объёме. INT-KG-001 → новый разрешённый product snapshot и I-CORPUS/I-AIR → INT-RET-001 с H4 и проверкой паритета → I-KG. Подготовка Groq, guards, агентной части, памяти, API Explorer и UI на fixtures возможна по их действующим карточкам. I-RES сохраняет проверку оставшейся части исследовательского обмена и агентных вариантов.
-2. **F2 — интеграция и MVP (этапы 3–4 MAIN-INT-001).** Соединить общий поиск, Groq и guards с агентом, памятью и чатом, затем самостоятельный Explorer с интерфейсом обоих режимов. Проверить telemetry, baseline export и четыре режима оценки на одном малом product pilot. Offline evaluation использует API/CLI. G-MVP подтверждает все условия MVP. [Критерии MVP](docs/FINAL_PROJECT_PLAN.md#этапы-и-приёмка)
+1. **F1 — перенос и допуск (этапы 1–4 MAIN-INT-002).** Готовый Corpus200 → отдельная Neo4j → PG, Qdrant, FP64 и staged generation → H4 model integration → FROZEN Hybrid/Hybrid Graph и sources → product incremental V2. I-CORPUS, I-KG и I-AIR на staging. Не строить initial KG заново.
+2. **F2 — интеграция и MVP (этапы 5–7 MAIN-INT-002).** Groq и guards с существующим агентом/памятью/чатом, Explorer и React, V7 parity + небольшой pilot конечных ответов, V8 standalone, V9 E2E и M5 switch/rollback. [Критерии MVP](docs/FINAL_PROJECT_PLAN.md#этапы-и-приёмка).
 3. **F3 — финальная версия.** Завершить Explorer, PDF, расширенный evaluation и безопасный вывод LightRAG. Провести сквозные регрессии и restore на G-TEST, проверить внешний периметр на G-EXTERNAL и выполнить публикацию после обеих проверок на G-FINAL. Локальный прогон периметра возможен раньше; внешний доступ остаётся особым условием.
 
 После каждой задачи действуют [правила приёмки и публикации](task.md).

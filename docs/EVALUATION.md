@@ -4,13 +4,19 @@
 
 Eval run фиксирует git commit, pipeline version, corpus/graph/index snapshot, source adapter version, модель и доступную ревизию, prompt/schema, guard policy, retrieval settings и budgets, latency/TTFT/tokens/стоимость, разрешённые candidate IDs, selected evidence, проверенный итог и judge result. JSONL и таблицы eval_runs/eval_results сохраняют структурированные результаты. Для сравнения архитектур используются одни кейсы, опубликованное поколение и проверяемая разметка.
 
-## Сравнение четырёх режимов
+## MVP — паритет migration и конечные ответы
+
+По [MAIN-INT-002](MAIN_INT_002.md#7-verify--критерии-миграции-и-фиксированная-parity-выборка) первоначальный corpus — точный Corpus200 COMP-RET-012. EVAL-002 в MVP проверяет девять заранее выбранных CALIBRATION pilot IDs и два профиля (Hybrid, Hybrid Graph), всего 18 ожидаемых context SHA-256. Сверяются translation, ranking/evidence/offsets, FROZEN setting и полный retrieval context. Это интеграционная проверка на ранее исследованном наборе. Gold и вопросы вне отдельного test input не доступны inference. Payload не изменяется для улучшения score.
+
+Далее небольшой разрешённый пилот конечных пользовательских запросов и обоих runtime modes с ручным аудитом claim/source citations, coverage, partial/no-evidence, follow-up, privacy/consent, latency/usage/cost. Исторический p95 COMP-RET-012 измерен до LLM на native H4; product latency измеряется отдельно в Docker/Windows. Приёмка включает standalone, восстановление и rollback. Все пороги и budget для новой оценки фиксируются до прогона. Расширенное сравнение четырёх режимов, 100 cases, independent holdout и LLM Judge calibration ниже относятся к финальной стадии (P1).
+
+## Сравнение четырёх режимов (финальная приёмка)
 
 | Режим | Каналы и границы |
 | --- | --- |
 | Vector-only RAG | Dense поиск по тем же Qdrant chunks, без обхода графа |
 | Graph-only retrieval | Linking и обход графа, без dense retrieval по документам. Эмбеддинги сущностей для Linking фиксируются отдельно |
-| Hybrid Graph-RAG | Dense, лексический и графовый каналы, фиксированные fusion/rerank и provenance |
+| Hybrid Graph-RAG | FROZEN Graph + Dense, path rerank и weighted RRF, точные evidence windows |
 | Hybrid Graph-RAG с агентным расширением | Тот же hybrid, разрешённые повторные поиски и expansion по versioned tool policy |
 
 Retrieval сравнивается до генерации. Для end-to-end оценки каждый arm подаёт найденные evidence в одинаковый Analyst/renderer и использует общую политику валидации. Одинаковые начальные бюджеты, модели, guard policy и общий K фиксируются заранее. Агентные вызовы и их фактические затраты учитываются отдельно. Отчёт содержит знаменатели и покрытия, пары результатов по одним вопросам, задержку p50/p95 и сбои. Split по идеям/семействам документов и близким формулировкам исключает утечки между dev и holdout. Сохранённый follow-up тестируется как отдельный сценарий с доступом к версиям исходных runs.
@@ -33,7 +39,7 @@ judge предусмотрено отдельно. Без judge faithfulness = N
 
 - EVAL-000 (P0, после ING-001): 10 небольших synthetic/licensed dev cases и frozen fixtures. Expected source IDs и точные spans готовы **до RANK-001**; это вход для двух компактных reranker вариантов, а не зависимость от ещё не написанного полного harness.
 - EVAL-001 (P1, после API-001): harness, versioned artifacts, judge/schema и negative regression tests на dev fixture. Не объявляет 100-case baseline выполненным.
-- EVAL-002: пилот сравнения четырёх режимов для MVP и около 100 размеченных случаев с отчётом для финала, с исходным ориентиром 70/15/15. Десять разработческих fixtures остаются в dev-контуре; состав итогового набора проверяется на пригодность и утечки. Подготовка и ручная разметка требуют отдельной работы. Pilot24 и RESEARCH подтверждают отдельные компоненты и протоколы, а не end-to-end качество дипломного приложения.
+- EVAL-002: проверка 18 context digests initial Corpus200 и малый пилот ответов для MVP, четыре режима и около 100 размеченных случаев с отчётом для финала (ориентир 70/15/15). Десять разработческих fixtures остаются в dev-контуре; итоговый набор проверяется на пригодность и утечки. Pilot24 и RESEARCH подтверждают отдельные компоненты и протоколы, качество end-to-end измеряется отдельно.
 
 Регрессии ARCH-002: различать completed/safe_fallback, completed/no_evidence, failed и cancelled; проверять отсутствие draft в GET/SSE, истёкший replay cursor, stale worker fencing, same-text/different-revision provenance, чужой source_run_id, восстановление graph из PG facts, invalid source membership и Unicode offsets. Semantic faithfulness оценивается отдельно от структурной citation validity. Для ответа без findings citation denominator=0 помечается N/A и отдельно проверяется no-evidence schema; это не искусственные 100% citations. Quoted-span validity не допускает расхождений с исходным snapshot.
 

@@ -2,7 +2,7 @@
 
 Граф публикаций и патентов публичный; пользовательские идеи **не пишутся в общий граф**. Узел `Idea` и его `HAS_FEATURE` для UI формируются из конкретной `idea_version` в памяти запроса. Так исключается утечка между пользователями и бесконтрольное дублирование идей. `Applicant`/`Inventor` добавлять только при наличии source IDs; для научной работы использовать `Author`, а не смешивать авторов с изобретателями.
 
-Разделы «Узлы» и «Рёбра» описывают исходную схему основного приложения. Целевой перенос проверяется отдельно.
+Разделы «Узлы» и «Рёбра» описывают legacy схему основного приложения, которая сохраняется для rollback и исторических записей. По [MAIN-INT-002](MAIN_INT_002.md) целевой граф — точный V2 Corpus200 в отдельной физической Neo4j. Утверждённая схема migration приведена ниже.
 
 ## Узлы
 
@@ -27,6 +27,21 @@ UI allowlist: Idea, IdeaFeature, Patent, ScientificWork и перечислен�
 `config_versions_json` run фиксирует graph projection/extractor/vocabulary versions. Facts этих версий и revisions удерживаются в PostgreSQL, пока на них ссылается сохранённый run; новые версии facts добавляются без перезаписи прежних. После удаления старой Neo4j projection historical GraphV1 восстанавливается из PG facts и snapshot, без LLM и без подмены текущей projection. Garbage collection проверяет ссылки run перед удалением facts/revisions.
 
 ## Целевая совместимость с RESEARCH
+
+**Действующее решение MAIN-INT-002.** Initial KG импортируется из запечатанного payload без повторного извлечения/ER/кластеризации. В отдельном `neo4j-main` с собственным volume сохраняются исходные keys, namespace `relex_corpus100_shared_concepts_v2` и source generation `cdc985d9513946d30a2ffe8a4c46b6f77b527bc9c354f8a6ace5339b9877d243`. В source store legacy MAIN и RESEARCH используют одну физическую Neo4j, поэтому source volume не подходит для очистки или переиспользования как target.
+
+| Запись | Тип и количество | Требование |
+|---|---|---|
+| RELEXDocument | 200 | Original doc ID, text/revision/hash, URL, provenance |
+| RELEXEntity | 8425 | Scoped entity key, original source offsets/members, type, aliases |
+| RELEXConcept | 988 | Concept ID/version/members, centroid/sum, lineage/events/generation; nonfactual |
+| RELEX_MENTIONS | 8425 doc→entity | Original document и source spans |
+| RELEX_REL | 13506 entity→entity | Directed predicate, original triple/endpoints, confidence, same-document source evidence, factual=true |
+| HAS_SHARED_CONCEPT | 12914 entity→concept | Scores, membership/version, factual=false, identity=false, fact_inheritance_allowed=false |
+
+Импорт 9613 узлов и 34845 рёбер проверяется полным canonical read-back, hash исходного каталога, anchor и V1–V3. SIMILAR_TO отсутствует в V2 payload; его семантика при наличии в старых графах остаётся отдельно навигационной. Сохраняются исходные RELEX predicates и свойства, без mapping в legacy `RELATED_TO` или `DISCLOSES_FEATURE`. Product identity дополнительно включает отдельный store ID и PG generation. Для source/revision/chunk UUID применяется проверяемая таблица mapping, original IDs сохраняются. Модельное извлечение новых документов (E3/RelEx/ER/SCV2) реализуется отдельным шагом APP-AIR-001.
+
+Приведённая далее таблица исходного INT-KG-001 описывала раннее сопоставление разных схем. Для migrated V2 действует exact identity/read-back из MAIN-INT-002; legacy схема остаётся физически доступной до retirement и historical checks.
 
 | Область | Что сопоставляет INT-KG-001 |
 | --- | --- |

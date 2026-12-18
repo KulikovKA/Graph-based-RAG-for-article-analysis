@@ -1,5 +1,7 @@
 # INT-RET-001 — Shared Concepts V2 и поиск по русскоязычным запросам
 
+> **Историческая SPEC прежнего переходного профиля.** После ADR-018 действующий целевой профиль — COMP-RET-012: Hybrid Graph (Graph+Dense) и Hybrid (BM25+Dense), exact FP64, E5 CPU ONNX, Hy-MT3 Vulkan/C2, 8192 E5 tokens и 20 документов на migrated Corpus200. Прежняя реализация top-5/Marian и runtime checkout остаётся свидетельством своего объёма. При начале INT-RET-001/1 обновить SPEC по [MAIN-INT-002](../MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление) и V5/V7, сохранить прежние доказательства. Запрет прежней SPEC на перенос Corpus200 и готовых моделей замещён решением владельца. Новое source/index generation, rollback и standalone обязательны.
+
 Источник алгоритмов — RESEARCH `7dea1803d8e499d70fe70a568188cbac18146a98`, штатный `scripts/search_shared_concepts_v2.py` и `config/shared_concepts_v2_search.json` (`a5a9030`). Из статусов источника следует отдельная приёмка FIFO BFS A200 и сохранение действующих baseline GLiNER/Linking/Reranking. Перенос использует исходные функции RESEARCH в закреплённом checkout. Существующие профиль MAIN, dense, lexical и document rerank сохраняются. Откат — отключение канала Shared Concepts V2 и/или переводчика. Миграция баз, перестроение графа и индексов, перенос весов и изменение корпуса исключены.
 
 | Критерий | Given / When / Then | Проверка |

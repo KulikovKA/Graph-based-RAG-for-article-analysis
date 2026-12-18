@@ -1,6 +1,6 @@
 # Целевая архитектура
 
-Интеллектуальный агент исследует технические идеи по патентам и научным публикациям. Knowledge Graph Explorer и Patent Research Assistant работают на общей инфраструктуре поиска. Выводы ограничены найденным корпусом и служат предварительному техническому исследованию. Срез работающих компонентов и критерии MVP описаны в [окончательном плане](FINAL_PROJECT_PLAN.md).
+Интеллектуальный агент исследует технические идеи по научным публикациям и в расширенной версии патентам. Knowledge Graph Explorer и Patent Research Assistant работают на едином готовом Corpus200 COMP-RET-012. Решение о миграции и физической изоляции исходного графа описано в [MAIN-INT-002](MAIN_INT_002.md). Выводы ограничены найденным корпусом и служат предварительному техническому исследованию. Срез работающих компонентов и критерии MVP описаны в [окончательном плане](FINAL_PROJECT_PLAN.md).
 
 ## Компоненты
 
@@ -9,12 +9,13 @@
 | React / TypeScript / Vite | Режимы, чаты, документы, источники и интерактивный граф |
 | Caddy и FastAPI | HTTPS, сессии, ownership, версионированные API, SSE |
 | Backend и analysis worker | Модульный монолит на Python. Transactional jobs, Planner, ограниченная агентная оркестрация, проверка и публикация |
-| Groq / InferenceProvider | Генерация по ролям: Planner, агент, Analyst, extractor по необходимости, offline Judge. Локальные модели применяются для NER, embeddings и neural reranking |
-| Retrieval | Лексический канал PostgreSQL, dense Qdrant, Entity Linking, Neo4j, fusion, reranking и Evidence Extraction |
+| Groq / InferenceProvider | Planner, bounded Assistant, Analyst/QA с проверяемыми источниками. Offline Judge относится к расширенной оценке |
+| Retrieval | FROZEN Hybrid Graph = Graph + Dense, Hybrid = BM25 + Dense. E5 CPU ONNX, exact FP64 CPU scores, Entity Linking/BFS/path policy C и RRF, context packing 8192 E5 токенов |
+| Windows H4 | Нативный llama.cpp Vulkan для Hy-MT3 1.8B Q4_K_M и C2 в backend. Reuse готовых pinned models/artifacts |
 | PostgreSQL | Постоянные аккаунты, приватные чаты, идея и версии, runs, snapshots, документы, факты публичного корпуса, outbox и поколения индекса |
-| Neo4j и Qdrant | Восстанавливаемые версионированные проекции графа и векторов чанков |
+| Neo4j и Qdrant | Новый независимый Neo4j MAIN с исходными RELEX keys, V2, новый E5 384D collection и mappings; separate lossless FP64 matrices/catalog в MAIN-managed bundle |
 | Redis | Восстановимые кэши retrieval/rerank/graph и вспомогательные счётчики. Сбой кэша оставляет durable историю доступной |
-| Airflow | Офлайн-обновление публичного корпуса с повтором, проверкой и публикацией поколения |
+| Airflow | Офлайн-пополнение только новыми/изменёнными документами, E3/RelEx/ER/E5/SCV2, repeat, verification и atomic publish |
 | MLflow | Общий tracking server в MAIN принимает безопасные метрики Airflow и оценок RESEARCH. Работа приложения не зависит от MLflow |
 
 Базовая топология — Docker Compose на одном хосте, Caddy как единственная внешняя точка входа. Браузер не имеет прямого доступа к Neo4j. Сервер проверяет scope и выбирает версию проекции. [Развёртывание](DEPLOYMENT.md) · [Безопасность](SECURITY.md)
@@ -42,21 +43,22 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  IN["Запрос, фильтры, scope, версии"] --> V["Qdrant: dense поиск по чанкам"]
-  IN --> L["PostgreSQL: лексический канал"]
-  IN --> EL["Entity Linking: сущности"]
-  V --> SEED["Подтверждённые ревизии и seeds графа"]
-  SEED --> G["Neo4j: ограниченный обход и ранжирование путей"]
-  EL --> G
-  V --> F["Fusion и дедупликация документов"]
+  IN["Запрос, scope, pinned generation"] --> TR["Hy-MT3 Vulkan → C2 / EN bypass"]
+  TR --> E5["E5 CPU ONNX"]
+  E5 --> V["Exact FP64 Dense по 271 chunks"]
+  TR --> L["BM25 по тем же chunks"]
+  TR --> EL["E3 + Entity Linking"]
+  E5 --> EL
+  EL --> G["Neo4j MAIN: FIFO BFS и policy C"]
+  G --> E["Verified factual evidence windows"]
+  V --> F["RRF: Graph+Dense или BM25+Dense"]
   L --> F
-  G --> F
-  F --> R["Reranking"]
-  R --> E["Evidence Extraction и проверка provenance"]
-  E --> OUT["Документы, точные цитаты, пути, coverage"]
+  E --> F
+  F --> P["Exact context pack top20 / 8192"]
+  P --> OUT["Документы, цитаты, пути, coverage"]
 ```
 
-Реализованная база — [индексация чанков](../src/app/services/indexing.py), [поиск](../src/app/services/retrieval.py), RRF, reranking документов и evidence pack. Qdrant использует отдельный вектор для каждого чанка, а не гарантированный единый вектор на документ. Лексический канал сейчас ищет по метаданным PostgreSQL. Существующий Neo4j-канал использует признаки для поиска кандидатов. Полный Linking, bounded path retrieval с выбором разрешённых переходов и расширение от результатов dense-канала вводятся по [backlog](../TASKS.md). Fusion объединяет каналы и сохраняет coverage. При недоступном индексе ограничения явно отражаются в результате.
+Текущая [индексация](../src/app/services/indexing.py) и [поиск](../src/app/services/retrieval.py) остаются legacy на время миграции. Target retrieval сохраняет исходные chunk boundaries, exact FP64 и стабильный порядок, выбирает исключительно каналы указанного профиля, без дополнительного Qwen rerank/фильтрации/изменения packing. Qdrant — новая 384D projection, источник exact FP64 — immutable MAIN bundle. При невозможности Graph допускается явный Hybrid с отдельной profile identity и coverage. Candidate generation и model/recipe identities проверяются backend. [Параметры](MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление).
 
 Explorer запускается и читает данные без генерации. Нажатие на документ открывает его разрешённую ревизию, вершины и доказательства. При передаче узла, документа или пути агент получает ссылку на контекст с версией графа, которая повторно проверяется сервером. Текущий run-scoped граф и новый самостоятельный режим сосуществуют с различным scope. [Схема графа](GRAPH_SCHEMA.md) · [API](API_CONTRACTS.md)
 
@@ -88,36 +90,38 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  E["EPO"] --> W["Airflow: обнаружение изменений и checkpoint"]
-  O["OpenAlex"] --> W
+  O["OpenAlex: новые разрешённые abstracts"] --> W["Airflow: обнаружение изменений и checkpoint"]
   W --> A["Загрузка, нормализация, дедупликация и чанки"]
   A --> PG["PostgreSQL: immutable revisions и outbox"]
-  PG --> X["Извлечение сущностей и фактов, проверка"]
+  PG --> X["E3, RelEx, Entity Resolution"]
   PG --> EM["Embeddings изменённых чанков"]
-  X --> FACT["Сохранённые факты"]
-  FACT --> N["Neo4j и ACK"]
-  EM --> Q["Qdrant и ACK"]
+  X --> FACT["SCV2 catalog restore и delta"]
+  EM --> FACT
+  FACT --> N["Neo4j MAIN и ACK"]
+  EM --> Q["Qdrant и exact FP64, ACK"]
   N --> V["Целостность, качество и оба ACK"]
   Q --> V
   V --> PUB["Атомарная публикация поколения"]
   V --> REC["Сбой: журнал, retry или возобновление"]
 ```
 
-Задачи Airflow используют существующие source adapters, ingestion, outbox и проекторы; online analysis jobs остаются в приложении. Идемпотентность опирается на source/external ID, hash содержимого и версии обработки. Опубликованное поколение сохраняется при частичном сбое. QA проверяет точные строки доказательств, membership, ожидаемые проекции и счётчики до активации. Retry возобновляет незавершённые стадии и сохраняет прошлый watermark до подтверждения достаточного прогресса. Массовое переиндексирование выполняется отдельным управляемым процессом при смене контракта или embedding-модели. [Модель данных](DATA_MODEL.md#индексация-и-чтение) · [Развёртывание](DEPLOYMENT.md)
+Задачи Airflow используют существующие source adapters, ingestion, outbox и проекторы; online analysis jobs остаются в приложении. Готовый Corpus200 импортируется без model processing, затем инкрементные ядра MAIN работают на новых/изменённых документах. Идемпотентность опирается на source/external ID, hash и версии; frozen initial bundle сохраняется. QA проверяет exact spans, membership, catalog/state, both ACK и счётчики нового поколения. Retry сохраняет предыдущий watermark до подтверждения. EPO/fulltext coverage — при последующем расширении после проверки входов. [Модель данных](DATA_MODEL.md#индексация-и-чтение) · [Развёртывание](DEPLOYMENT.md)
 
 ## Перенос из RESEARCH
 
 ```mermaid
 flowchart LR
-  RES["RESEARCH: KG, Linking, BFS, rerank и агент"] --> RUN["Эксперименты, ablation, MLflow"]
-  RUN --> MAN["Закреплённый манифест, контракты и минимальные fixtures"]
-  MAN --> MAP["Сопоставление онтологий, provenance и версий"]
-  MAP --> SH["Изолированная проекция и parity tests"]
-  SH --> REV["Приёмка и обратимое переключение"]
-  REV --> APP["Основное приложение: проверенные компоненты"]
+  RES["RESEARCH: sealed Corpus200 COMP-RET-012"] --> MAN["MAIN bundle: exact payload, catalog, docs/index/models"]
+  MAN --> MAP["Проверка hashes, ID mapping, backup"]
+  MAP --> NG["Отдельная Neo4j V2"]
+  MAP --> PG["PG import + Qdrant E5 + FP64"]
+  NG --> SH["Staged generation"]
+  PG --> SH
+  SH --> REV["H4, parity, standalone и MVP"]
+  REV --> APP["MAIN product generation / rollback"]
 ```
 
-Совместимость текущего Neo4j с новым KG устанавливается до переноса. Проверяются старые и новые ID, направления и типы, допустимые нормализации, источники, revision/chunk spans, namespace/generation и исторический API. Для непреобразуемых записей сохраняется отчёт о пропусках. Выпуск проверяется на отдельной проекции и предусматривает возврат совместимого указателя без удаления старых данных. [Схема и допуск](GRAPH_SCHEMA.md) · [Решения](DECISIONS.md#adr-013--собственный-graph-rag-и-перенос-из-research)
+Исходный graph namespace существует в том же legacy Neo4j volume, которым пользуется MAIN, поэтому отдельный target store обязателен для выбранной схемы миграции. Сохранить V2 keys/properties/directions, каталог и vectors; PG mapping по exact revisions/spans, source unchanged, обе ACK и verified read-back. Staged generation переключается после V1–V9. История и rollback сохраняются; legacy MAIN-only objects могут быть retired после отдельной проверки. Runtime MAIN читает только MAIN-managed data и algorithms; исследовательский stack сохраняет собственный endpoint. [План миграции](MAIN_INT_002.md#4-design--минимальная-миграция-и-новая-архитектура) · [Схема](GRAPH_SCHEMA.md).
 
 ## Наблюдаемость и проверка качества
 

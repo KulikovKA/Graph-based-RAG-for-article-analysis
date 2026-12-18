@@ -2,13 +2,19 @@
 
 ## Целевой профиль дипломного релиза
 
-Продуктовый Docker Compose включает Caddy, API, worker, PostgreSQL, Redis, Neo4j и Qdrant. Airflow и MLflow развёртываются из MAIN отдельным проектом Compose. Генеративные роли вызывают Groq по исходящему HTTPS через серверный адаптер. Локальные NER, embeddings и rerank имеют самостоятельные ресурсные лимиты. Генеративная служба Ollama и LightRAG extra не требуются целевому профилю. RESEARCH использует общий tracking URI. Разделение владельцев сервера и измерений закреплено в [RES-EVAL-001](specs/RES-EVAL-001.md). Инструкции запуска и восстановления приведены в [руководстве](TRACKING.md).
+Продуктовый Docker Compose включает Caddy, API, worker, PostgreSQL, Redis, Qdrant и отдельную инстанцию Neo4j MAIN согласно [MAIN-INT-002](MAIN_INT_002.md). Source Corpus200 опубликован в существующем `article-analysis-neo4j-1` / `article-analysis_neo4j_data`, общем с legacy MAIN; исходные endpoint/volume остаются у RESEARCH. Target `neo4j-main` с новым volume и независимым доступом проверяется перед подключением API/worker/Airflow. E5 384D collection и exact FP64 bundle управляются MAIN. До окончания M1–M5 product switch не выполняется.
+
+Airflow и MLflow развёртываются из MAIN отдельным проектом Compose. Groq вызывается по исходящему HTTPS только за серверным адаптером. Локальная генерация перевода Hy-MT3 1.8B Q4_K_M размещается в native Windows llama.cpp Vulkan; доступ с worker через закрытый host.docker.internal endpoint с health, timeout и защитой доступа. E5 ONNX CPU и C2 — в worker, exact FP64 CPU search и graph; проверить Linux EP, Vulkan offload, cold/warm memory и throttling до переключения. NER/RE запускаются для новых документов одним тяжёлым worker. Готовые pinned GGUF/ONNX/weights переиспользуются из каталога MAIN или независимого хранилища моделей. Existing Ollama/Marian/LightRAG legacy остаются на время rollback и выводятся по отдельной карточке. RESEARCH по-прежнему использует общий tracking URI. [Tracking](TRACKING.md).
+
+Перед миграцией — read-only inventory live DB, storage budget, verified backup PG, shared Neo4j, Qdrant и catalog/manifest. Не использовать `docker compose down -v` для legacy/shared store. В случае ошибки вернуть previous current generation и service config, проверить source integrity. Source data и модели вне Git. Подготовку и команды установки нового profile выполняют INT-KG-001/CORPUS-001/INT-RET-001 после SPEC. Текущий файл описывает целевой deployment, фактическое wiring ещё не менялось.
 
 Airflow запускается для discovery, ingestion и публикации публичного корпуса. Его metadata и credentials отделены от пользовательской БД приложения, интерфейс доступен только операторам во внутренней сети. DAG переиспользуют source adapters и проекторы, хранят checkpoint по источнику/интервалу, повторяют идемпотентные задачи и публикуют только generation с двумя ACK и пройденным контролем. Логи показывают counts, ошибки, число попыток, задержку watermark и состояние job. При простое Airflow приложение продолжает поиск по последнему опубликованному поколению. [Практики Apache Airflow](https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html)
 
 Перед выпуском INT-GROQ-001/APP-AIR-001 закрепляют совместимые версии и правила egress, secrets и квот. OBS-001 проверяет отдельно PostgreSQL/readiness, worker, доступность поисковых проекций, Groq и состояние Airflow. Релизный сценарий включает clean install, резервную копию PostgreSQL и checkpoints, восстановление опубликованного графового поколения и проверку авторизованной истории. Redis восстанавливается как кэш. [Архитектура](ARCHITECTURE.md) · [Безопасность](SECURITY.md)
 
 ## Существующий переходный профиль
+
+Этот раздел относится к прежнему SCV2 + Marian runtime на момент MAIN-INT-001. После MAIN-INT-002 он сохраняется только как описание legacy/rollback до завершения самостоятельного H4 pipeline.
 
 Профиль Shared Concepts V2 включает дополнительный графовый канал в worker. Локальный MarianMT подключается из каталога весов только для чтения. [Настройка профиля, команды backend и benchmark](validation/INT-RET-001/README.md)
 
