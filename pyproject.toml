@@ -25,6 +25,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+scv2-storage = [
+  "numpy==2.4.1",
+  "threadpoolctl==3.8.0",
+  "tqdm==4.70.1",
+  "ijson==3.4.0.post0",
+  "psutil==7.2.2",
+]
 dev = [
   "mypy==1.15.0",
   "pytest==8.3.5",

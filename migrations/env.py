@@ -4,6 +4,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from app.scv2 import schema  # noqa: F401
 from app.storage.models import Base
 
 config = context.config
