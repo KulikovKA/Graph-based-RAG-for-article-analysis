@@ -10,11 +10,12 @@
 | --- | --- | --- | --- | --- |
 | MAIN-INT-001 | INTEGRATION | P0 | — | выполнено |
 | MAIN-INT-002 | INTEGRATION | P0 | — | выполнено (аудит и план миграции) |
+| SCV2-STORAGE-001 | INTEGRATION | P0 | — | IMPLEMENTED A–C; TESTED synthetic + frozen dry-run; owner import NOT RUN |
 | RES-EVAL-001 | RESEARCH | P1 | — | в работе (retrieval опубликован, расширенная оценка открыта) |
 | RES-KG-001 | RESEARCH | P0 | — | допуск KG/retrieval выполнен |
 | RES-AGENT-001 | RESEARCH | P1 | — | ожидает (дополнительная стратегия) |
-| INT-KG-001 | INTEGRATION | P0 | — | готова к началу (/1) |
-| CORPUS-001 | INTEGRATION | P0 | INT-KG-001 | ожидает staging импорта |
+| INT-KG-001 | INTEGRATION | P0 | — | import runner реализован, staged live import NOT RUN |
+| CORPUS-001 | INTEGRATION | P0 | INT-KG-001 | PG/Qdrant/FP64 importer реализован, staged live import NOT RUN |
 | INT-RET-001 | INTEGRATION | P0 | CORPUS-001 | частичная прежняя реализация, ожидает H4 и FROZEN |
 | INT-GROQ-001 | INTEGRATION | P0 | — | в работе |
 | INT-LR-001 | INTEGRATION | P1 | INT-RET-001, TEST-001 (MVP) | ожидает retirement после G-MVP и backup |
@@ -32,9 +33,9 @@
 | TEST-001 | APPLICATION | P0 (MVP) / P1 (финал) | — | ожидает |
 | REL-001 | APPLICATION | P1 | — | ожидает |
 
-Сводка включает **23 карточки**, из них 19 открыты. MAIN-INT-002 проверил исходники, исходный Corpus200 graph/index/catalog, 32/32 file hashes, 9613 узлов, 34845 связей, 200 документов и 271 чанк. RES-KG-001 допущен в пределах проверенной цепочки. COMP-RET-012 завершён. Базовые retrieval профили Hybrid Graph/H4 и Hybrid закреплены, дополнительное исследование RES-AGENT-001 и расширенная оценка RES-EVAL-001 вынесены за MVP. Продуктовые I-* и G-* открыты. Результаты более ранней проверки MAIN, включая APP-CHAT-001, зафиксированы в [SDD-отчёте](docs/SDD_VERIFICATION_REPORT.md#повторная-верификация-main).
+Сводка включает **24 карточки**, из них 20 открыты. MAIN-INT-002 проверил исходники, исходный Corpus200 graph/index/catalog, 32/32 file hashes, 9613 узлов, 34845 связей, 200 документов и 271 чанк. RES-KG-001 допущен в пределах проверенной цепочки. COMP-RET-012 завершён. Базовые retrieval профили Hybrid Graph/H4 и Hybrid закреплены, дополнительное исследование RES-AGENT-001 и расширенная оценка RES-EVAL-001 вынесены за MVP. Продуктовые I-* и G-* открыты. Результаты более ранней проверки MAIN, включая APP-CHAT-001, зафиксированы в [SDD-отчёте](docs/SDD_VERIFICATION_REPORT.md#повторная-верификация-main).
 
-**Следующая задача — INT-KG-001/1 (M1).** Подготовить проверяемый пакет миграции и staging Neo4j V2 на независимом MAIN volume. Backup, source inventory, pinned manifest и exact read-back с сохранением source IDs, 9613/34845, catalog hash, отсутствие dangling references и source writes; тест повторного импорта/сбоя. [Точная постановка](docs/MAIN_INT_002.md#8-блокеры-и-первая-задача-миграции). CORPUS-001 отвечает за следующий PG/Qdrant/FP64 шаг. В текущем аудите эти операции не выполнялись.
+**Следующий шаг владельца — live preflight → backup → migration → verification.** Код M1–M4 (SCV2-STORAGE-001) реализован и проверен на синтетических данных. Frozen Corpus200 dry-run PASS; live inventory BLOCKED, фактический import NOT RUN. [SPEC](docs/specs/SCV2-STORAGE-001.md) · [Команды и результаты](docs/validation/SCV2-STORAGE-001/README.md). I-CORPUS остаётся открытым.
 
 | Этап | Последовательность P0 | Выход |
 | --- | --- | --- |
@@ -141,10 +142,16 @@ G-TEST, G-EXTERNAL и G-FINAL задают приёмку, пока подгот
 - **Выполнено.** [Инвентаризация и план](docs/MAIN_INT_002.md): точный Corpus200 COMP-RET-012, 32/32 hashes, фактическая общая source Neo4j, переносимый V2 catalog/embeddings, права на тексты, backup/rollback, семь этапов, V1–V9. Миграция, live DB и model inference NOT RUN.
 - **Первый старт:** INT-KG-001/1. Решение владельца разрешает перенос готового Corpus200 локально, остальные исследовательские артефакты и runner исключены.
 
+### SCV2-STORAGE-001 — Database-native SCV2 и Corpus200
+
+- **A/B IMPLEMENTED, TESTED:** восстановление из Neo4j/PG, `<f8` BYTEA, exact EE/EC/CC над готовыми vectors, delta ledger, reader lease, replay, staged generation и ACK. Паритет на JSON/synthetic fixtures, включая blocked candidates и retired IDs.
+- **C IMPLEMENTED, TESTED:** pinned source hashing и потоковый dry-run graph/catalog, exact 9613/34845; migration runner/backup/preflight/verify/resume/rollback и отдельная Compose Neo4j. Native storage integration проверена на isolated PG/Neo4j/Qdrant. Live source inventory BLOCKED (контейнеры остановлены), backup и фактический import NOT RUN.
+- **D:** [SPEC](docs/specs/SCV2-STORAGE-001.md) · [Проверки и PowerShell runbook](docs/validation/SCV2-STORAGE-001/README.md). I-CORPUS, I-KG, I-AIR остаются открыты до фактического импорта и соответствующих integration gates. Ingestion, retrieval switch и legacy retirement — отдельные задачи.
+
 ### INT-KG-001 — Миграция графа и каталога Corpus200
 
-- **Готова к началу /1 (M1).** [Первая задача](docs/MAIN_INT_002.md#8-блокеры-и-первая-задача-миграции) — SPEC, исходные pins, live read-only inventory, backup и отдельный MAIN `neo4j-main`/new volume, staged package + idempotent V2 graph/catalog importer. Исходные Neo4j keys, directions, provenance, source generation и catalog не пересчитываются. Изоляция физическая, поскольку legacy и RESEARCH находятся в общем source volume. Старый endpoint сохраняется.
-- **Файлы.** `docs/specs/INT-KG-001.md` (создать при реализации), `docs/GRAPH_SCHEMA.md`, `docs/DATA_MODEL.md`, `src/app/integrations/neo4j.py`, migration module, Compose, tests. Import-only payload, каталог/модели вне Git.
+- **Реализация M1 подготовлена в SCV2-STORAGE-001; live import NOT RUN.** [Первая задача](docs/MAIN_INT_002.md#8-блокеры-и-первая-задача-миграции) — SPEC, исходные pins, live read-only inventory, backup и отдельный MAIN `neo4j-main`/new volume, staged package + idempotent V2 graph/catalog importer. Исходные Neo4j keys, directions, provenance, source generation и catalog не пересчитываются. Изоляция физическая, поскольку legacy и RESEARCH находятся в общем source volume. Старый endpoint сохраняется.
+- **Файлы.** `docs/specs/SCV2-STORAGE-001.md`, `docs/GRAPH_SCHEMA.md`, `docs/DATA_MODEL.md`, `src/app/integrations/neo4j.py`, migration module, Compose, tests. Import-only payload, каталог/модели вне Git.
 - **Приёмка.** V1–V3 graph/catalog subset + V6 backup/replay. Exact 9613 nodes/34845 relations, 988 concepts/12914 memberships, original hashes, no dangling/cross-namespace. Source before/after сверяется read-only, restart/retry reproducible. Staging не активируется. Успех открывает CORPUS-001.
 
 ### INT-RET-001 — Linking, обход и ранжирование путей
@@ -169,7 +176,7 @@ G-TEST, G-EXTERNAL и G-FINAL задают приёмку, пока подгот
 
 ### CORPUS-001 — Миграция готовых документов и индекса Corpus200
 
-- **Цель.** После INT-KG-001 import exact 200 документов/ревизий, 271 chunk и совместимые векторы из закреплённого Corpus200. /1 PG mapping по source/external ID/revision/text hash, chunk IDs/offsets, сохранить user/chat/run/evidence и старые immutable revisions. /2 Qdrant E5 384 collection импорт из готовых векторов, lossless FP64 dense/name/context arrays; /3 immutable staged generation + обе ACK без public switch. Переиспользовать существующие repositories, но не обычный ingest/backfill, который вызывает rechunk/extraction/embedding.
+- **Цель.** После INT-KG-001 import exact 200 документов/ревизий, 271 chunk и совместимые векторы из закреплённого Corpus200. /1 PG mapping по source/external ID/revision/text hash, chunk IDs/offsets, сохранить user/chat/run/evidence и старые immutable revisions. /2 две Qdrant E5 384D collections из готовых векторов, lossless FP64 dense/name/context в PostgreSQL BYTEA; /3 immutable staged generation + обе ACK без public switch. Переиспользовать существующие repositories, но не обычный ingest/backfill, который вызывает rechunk/extraction/embedding.
 - **Приёмка.** V1–V6, exact data/mapping/no dangling, repeat/partial fail, preserve old current pointer, backup. Завершение staging открывает INT-RET-001/1. Публичный switch после всех проверок M5. [Миграция](docs/MAIN_INT_002.md#4-design--минимальная-миграция-и-новая-архитектура).
 - **История.** EPO/OpenAlex backfill и Micro10 остаются проверенным прежним маршрутом, дальнейший EPO scope P1. [Backfill](docs/validation/CORPUS-001/README.md) · [Micro10](docs/validation/CORPUS-001/micro10/README.md).
 

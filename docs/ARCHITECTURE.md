@@ -58,7 +58,7 @@ flowchart LR
   P --> OUT["Документы, цитаты, пути, coverage"]
 ```
 
-Текущая [индексация](../src/app/services/indexing.py) и [поиск](../src/app/services/retrieval.py) остаются legacy на время миграции. Target retrieval сохраняет исходные chunk boundaries, exact FP64 и стабильный порядок, выбирает исключительно каналы указанного профиля, без дополнительного Qwen rerank/фильтрации/изменения packing. Qdrant — новая 384D projection, источник exact FP64 — immutable MAIN bundle. При невозможности Graph допускается явный Hybrid с отдельной profile identity и coverage. Candidate generation и model/recipe identities проверяются backend. [Параметры](MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление).
+Текущая [индексация](../src/app/services/indexing.py) и [поиск](../src/app/services/retrieval.py) остаются legacy на время миграции. Target retrieval сохраняет исходные chunk boundaries, exact FP64 и стабильный порядок, выбирает исключительно каналы указанного профиля, без дополнительного Qwen rerank/фильтрации/изменения packing. Qdrant — две versioned 384D проекции, источник exact FP64 — PostgreSQL BYTEA. При невозможности Graph допускается явный Hybrid с отдельной profile identity и coverage. Candidate generation и model/recipe identities проверяются backend. [Параметры](MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление).
 
 Explorer запускается и читает данные без генерации. Нажатие на документ открывает его разрешённую ревизию, вершины и доказательства. При передаче узла, документа или пути агент получает ссылку на контекст с версией графа, которая повторно проверяется сервером. Текущий run-scoped граф и новый самостоятельный режим сосуществуют с различным scope. [Схема графа](GRAPH_SCHEMA.md) · [API](API_CONTRACTS.md)
 
@@ -111,20 +111,40 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  RES["RESEARCH: sealed Corpus200 COMP-RET-012"] --> MAN["MAIN bundle: exact payload, catalog, docs/index/models"]
+  RES["RESEARCH: sealed Corpus200 COMP-RET-012"] --> MAN["One-time pinned Corpus200 payload/catalog/docs/index"]
   MAN --> MAP["Проверка hashes, ID mapping, backup"]
   MAP --> NG["Отдельная Neo4j V2"]
-  MAP --> PG["PG import + Qdrant E5 + FP64"]
+  MAP --> PG["PG source mapping + FP64 + EE/version/CC state"]
   NG --> SH["Staged generation"]
   PG --> SH
   SH --> REV["H4, parity, standalone и MVP"]
   REV --> APP["MAIN product generation / rollback"]
 ```
 
-Исходный graph namespace существует в том же legacy Neo4j volume, которым пользуется MAIN, поэтому отдельный target store обязателен для выбранной схемы миграции. Сохранить V2 keys/properties/directions, каталог и vectors; PG mapping по exact revisions/spans, source unchanged, обе ACK и verified read-back. Staged generation переключается после V1–V9. История и rollback сохраняются; legacy MAIN-only objects могут быть retired после отдельной проверки. Runtime MAIN читает только MAIN-managed data и algorithms; исследовательский stack сохраняет собственный endpoint. [План миграции](MAIN_INT_002.md#4-design--минимальная-миграция-и-новая-архитектура) · [Схема](GRAPH_SCHEMA.md).
+Исходный graph namespace существует в том же legacy Neo4j volume, которым пользуется MAIN, поэтому отдельный target store обязателен для выбранной схемы миграции. Сохранить V2 keys/properties/directions и vectors; обязательное состояние SCV2 восстанавливается из Neo4j + PostgreSQL, Qdrant — постоянная FP32 проекция. PG mapping по exact revisions/spans, source unchanged, обе ACK и verified read-back. Staged generation переключается после V1–V9. История и rollback сохраняются; legacy MAIN-only objects могут быть retired после отдельной проверки. Runtime MAIN читает только MAIN-managed data и algorithms; исследовательский stack сохраняет собственный endpoint. [План миграции](MAIN_INT_002.md#4-design--минимальная-миграция-и-новая-архитектура) · [Схема](GRAPH_SCHEMA.md).
 
 ## Наблюдаемость и проверка качества
 
 `/health/live` проверяет процесс, текущий `/health/ready` проверяет доступ к таблице очереди PostgreSQL. Health по worker heartbeat, индексам, Groq и Airflow расширяется отдельно. Телеметрия содержит разрешённые коды и счётчики по стадиям, модель/роль, вызовы, токены и стоимость Groq, latency, cache hit/miss, ошибки, timeout и состояние офлайн-задач. При неизвестном usage пишется `null` с причиной. Технический журнал не включает пользовательские тексты, промпты, секреты и raw reasoning.
 
 Эксплуатационная latency отделяется от model TTFT и офлайн-измерений. Judge вызывается только в evaluation через Groq. Сопоставимые запуски фиксируют код, данные, версии проекций, конфигурацию и манифест качества. [Оценка](EVALUATION.md)
+
+### Database-native Shared Concepts V2
+
+```mermaid
+flowchart LR
+  D["Подготовленный delta"] --> W["SCV2 writer + NumPy"]
+  N["Neo4j MAIN: concepts / memberships / KG"] --> W
+  P["PostgreSQL: FP64 / profiles / EE / versions / CC"] --> W
+  W --> J["PG pending + delta ledger"]
+  J --> N
+  J --> Q["Qdrant: document chunks / entity Name + Context FP32"]
+  J --> P
+  N --> V["Read-back / ACK"]
+  Q --> V
+  P --> V
+  V --> G["Staged IndexGeneration"]
+  G --> R["SCV2 retrieval reader lease (следующий этап интеграции)"]
+```
+
+Source JSON нужен только при bootstrap и resume первоначального импорта. Incremental storage API использует exact EE/EC/CC из закреплённой ревизии без inference. Операции сравнения идут в RAM, запись — ограниченными батчами. При pending межбазовом обновлении чтение SCV2 блокируется; writer дожидается ранее открытых leases. Старый runtime на legacy store пока не переключён. [Контракт](specs/SCV2-STORAGE-001.md) · [Runbook](validation/SCV2-STORAGE-001/README.md).

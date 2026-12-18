@@ -34,7 +34,7 @@ UI allowlist: Idea, IdeaFeature, Patent, ScientificWork и перечислен�
 |---|---|---|
 | RELEXDocument | 200 | Original doc ID, text/revision/hash, URL, provenance |
 | RELEXEntity | 8425 | Scoped entity key, original source offsets/members, type, aliases |
-| RELEXConcept | 988 | Concept ID/version/members, centroid/sum, lineage/events/generation; nonfactual |
+| RELEXConcept | 988 | Concept ID/version/members, fingerprints, centroid/sum, representative, seeds/config/generation; при импорте также original diagnostic lineage/events; nonfactual |
 | RELEX_MENTIONS | 8425 doc→entity | Original document и source spans |
 | RELEX_REL | 13506 entity→entity | Directed predicate, original triple/endpoints, confidence, same-document source evidence, factual=true |
 | HAS_SHARED_CONCEPT | 12914 entity→concept | Scores, membership/version, factual=false, identity=false, fact_inheritance_allowed=false |
@@ -56,3 +56,5 @@ UI allowlist: Idea, IdeaFeature, Patent, ScientificWork и перечислен�
 Наличие ontology v1, shadow canonicalization или высокого similarity score не подтверждает совместимость. Допуск требует точных контрольных цитат, Unicode тестов, проверки same-text/different-revision, идемпотентного импорта и исторического GraphV1 после смены поколения. Не сопоставлять окно с документом только по совпадающему тексту.
 
 Explorer по опубликованной версии читает разрешённый публичный корпус. Исторический режим читает сохранённый контекст. Начальные caps GraphV1 относятся к run-scoped API; для самостоятельного поиска APP-GRAPH-001 фиксирует отдельные лимиты поиска, обхода, разбиения на страницы и обращения к evidence. Документы, найденные dense-каналом, расширяются в graph seeds только по проверенной revision в том же опубликованном поколении. [API Explorer](API_CONTRACTS.md#целевые-расширения-api)
+
+SCV2-STORAGE-001 хранит active concept state в свойствах Neo4j, scores — в HAS_SHARED_CONCEPT. PG содержит EE adjacency, retired versions и pending CC. Векторные суммы читаются как FP64 из Neo4j при restore, исходные Entity Name/S1 — из PG BYTEA. Исторические event IDs и lineage в initial payload сохраняются для exact import; для новых changed projections не генерируются ссылки на отсутствующий журнал. Factual graph и membership provenance проверяются независимо. EE/SIMILAR_TO не добавляются в новый graph retrieval. Допуск product retrieval требует shared reader lease на всё время чтения generation и внешних stores. [SPEC](specs/SCV2-STORAGE-001.md).

@@ -203,3 +203,7 @@ SSE использует существующий Caddy/API. API-001 прове�
 `migrate` — отдельный одноразовый контейнер-зависимость перед API/worker и запускает `alembic upgrade head`. Интеграционный round-trip тест запускается отдельно: `docker compose --env-file .env --env-file .env.secrets --profile tools run --build --rm db-test`; он создаёт временную PostgreSQL-схему, проверяет миграцию и constraints, затем удаляет только эту схему. API container healthcheck проверяет liveness. В текущем API `/health/ready` читает таблицу очереди в PostgreSQL. Полный gate worker heartbeat и capabilities относится к OBS-001.
 
 Начальные образы закреплены тегами в `compose.yaml` и `docker/Dockerfile.*`; обновлять их следует отдельным review с повторной проверкой поддержки, лицензий и конфигурации. Docker Desktop memory allocation должен быть достаточен для суммарных лимитов сервисов; отдельный inference profile по умолчанию не запускается.
+
+## SCV2-STORAGE-001 — staging Corpus200
+
+`compose.scv2-storage.yaml` создаёт только `neo4j-main` с volume `article-analysis_neo4j_v2_data` (локальный Bolt 27687). Existing PG/Qdrant сохраняются; source Neo4j/legacy volume и endpoints остаются доступными. Команды владельца preflight, backup, model registry, migration, verification, resume и rollback приведены в [runbook](validation/SCV2-STORAGE-001/README.md). Вызов storage API работает со staged generation и PG reader lease. Действующий runtime переключается отдельным шагом после gate I-CORPUS/I-KG.

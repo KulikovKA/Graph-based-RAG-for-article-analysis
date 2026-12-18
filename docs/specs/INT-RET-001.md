@@ -15,3 +15,7 @@
 | EV-1 | Закреплённые 30 исходных вопросов и их русские пары проходят один и тот же поисковый адаптер. Recall@K, MRR, HitRate@K, latency и RAM вычисляются по разметке без генеративного оценщика. Короткий режим ограничивает количество пар. | Unit метрик и короткий режим. Полный прогон отложен по условию задачи. |
 
 **Границы реализации.** `integrations` содержит адаптер RESEARCH и заменяемый `TranslationProvider`, `services` включает `shared_concepts_v2` в общий поиск, `analysis_run` готовит поисковый запрос и сохраняет владельческий snapshot, `runs` читает проекцию V2 из сохранённого run. Benchmark запускается отдельной командой через тот же адаптер. Настройки и read-only mounts описаны в [инструкции запуска](../validation/INT-RET-001/README.md). При неполном совпадении между MAIN и V2 сохраняются provenance V2 и имеющийся evidence pack. I-KG, I-UI, I-EVAL и release gates остаются открыты до проверки соответствующих стендов.
+
+### Уточнение SCV2-STORAGE-001
+
+После owner verification использовать независимую MAIN Neo4j и PostgreSQL SCV2 state, `Storage.reader()` на весь retrieval (включая graph traversal и dense reads) и упорядоченные `database.dense_rows(session)` с FP64. Qdrant — постоянные versioned FP32 проекции, exact CPU ranking сохраняется. Публикация нового SCV2 state блокирует новые leases до завершения или восстановления pending update. Полный runtime switch и FROZEN retrieval parity остаются в INT-RET-001. [SPEC](SCV2-STORAGE-001.md).
