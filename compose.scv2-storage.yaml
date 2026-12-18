@@ -1,0 +1,30 @@
+# Отдельный MAIN Neo4j. Подключение backend выполняется в следующей задаче.
+services:
+  neo4j-main:
+    image: neo4j:2026.08.1-community
+    environment:
+      NEO4J_AUTH: neo4j/${SCV2_NEO4J_PASSWORD:?Set SCV2_NEO4J_PASSWORD}
+      NEO4J_server_memory_heap_initial__size: 512m
+      NEO4J_server_memory_heap_max__size: 2g
+      NEO4J_server_memory_pagecache_size: 1g
+    ports:
+      - "127.0.0.1:27687:7687"
+    volumes:
+      - neo4j_v2_data:/data
+      - neo4j_v2_logs:/logs
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "PASSWORD=$${NEO4J_AUTH#neo4j/}; cypher-shell --non-interactive -u neo4j -p \"$$PASSWORD\" 'RETURN 1' >/dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+
+networks:
+  backend:
+    name: article-analysis_backend
+    external: true
+volumes:
+  neo4j_v2_data:
+    name: article-analysis_neo4j_v2_data
+  neo4j_v2_logs:
+    name: article-analysis_neo4j_v2_logs
