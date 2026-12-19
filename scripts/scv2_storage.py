@@ -87,10 +87,10 @@ def urls():
     qdrant = os.environ.get("SCV2_QDRANT_URL", "http://127.0.0.1:6333")
     neo = os.environ.get("SCV2_NEO4J_URI", "bolt://127.0.0.1:27687")
     source_neo = os.environ.get("SCV2_SOURCE_NEO4J_URI", "bolt://127.0.0.1:17687")
-    for value, port in ((pg, 5432), (qdrant, 6333), (neo, 27687), (source_neo, 17687)):
+    for value, port in ((pg, 15432), (qdrant, 6333), (neo, 27687), (source_neo, 17687)):
         parsed = urlsplit(value)
         if parsed.hostname not in ("localhost", "127.0.0.1") or parsed.port != port:
-            raise ValueError(f"Expected local port {port} from MAIN-INT-002")
+            raise ValueError(f"Expected SCV2 loopback port {port}")
     expected_db = docker("exec", PG, "sh", "-c", 'printf "%s" "$POSTGRES_DB"')
     if unquote(urlsplit(pg).path).lstrip("/") != expected_db:
         raise ValueError("Database URL differs from the backed-up PostgreSQL database")

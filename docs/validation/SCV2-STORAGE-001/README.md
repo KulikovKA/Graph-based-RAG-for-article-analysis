@@ -9,7 +9,26 @@
 | A. Storage contract | IMPLEMENTED — migration 0009, state codec, pinned kernel, PG mappings, Neo4j concept projection | TESTED — unit и isolated live DB, frozen dry-run |
 | B. DB-native delta | IMPLEMENTED — Storage.append/read/reader/resume, NumPy EE/EC/CC, durable changed-row ledger, staged ACK | TESTED — parity JSON/synthetic, retired IDs, blocked CC, обе фазы partial Qdrant failure, reader drain |
 | C. Corpus200 | IMPLEMENTED — pinned streaming importer, independent Compose Neo4j, preflight/backup/migration/verification/resume/rollback, local model registry | TESTED — frozen file restore/import plan и synthetic live bootstrap/replay; Compose config PASS |
-| D. Actual migration | NOT RUN — живой Corpus200 import, backup, model copy/staging, physical restore и public switch запускаются владельцем | BLOCKED — live inventory прежних сервисов (остановлены); I-CORPUS, I-KG, I-AIR открыты |
+| D. Actual migration | COMPLETE / VERIFIED / STAGED | PASS — preflight, backup, импорт и verification владельца. Физическое восстановление NOT RUN |
+
+### Corpus200 на MAIN, 19.12.2026
+
+Владелец выполнил миграцию из указанного выше RESEARCH commit. Generation `d1532826-fa25-5510-9743-df36551097c9` опубликована внутри SCV2. Публичный IndexCatalog на неё не переключён.
+
+| Показатель | Результат владельца |
+| --- | --- |
+| Neo4j, 9 613 узлов | 200 документов, 8 425 сущностей, 988 общих концептов |
+| Neo4j, 34 845 связей | RELEX_MENTIONS 8 425, RELEX_REL 13 506, HAS_SHARED_CONCEPT 12 914 |
+| Qdrant | 271 chunk point, 8 425 entity points |
+| PostgreSQL SCV2 | 75 014 144 байт |
+| Загрузка математического состояния | 22,83 с |
+| Peak verification RSS | 366 800 896 байт |
+
+Graph digest совпал с исходным `e15c789174d644df6b1c6541c8d306f0b84db13c6ca8d16aa454e2b38c1403ca`.
+
+Повторная проверка на базе MAIN `f6fb011` через обновлённые прокси PASS. В Windows с Python 3.11.9 вызваны `Storage.reader()` и `Storage.verify()` без migration. Совпали UUID, все счётчики, digest и размер PG. Проверены отсутствие pending, состав generation, ACK, математическое состояние, корпус, payload и векторы. RSS повторной проверки 367 288 320 байт. Локальный preflight.json имеет статус PASS. Backup PASS по отчёту владельца. Повторный импорт и физическое восстановление NOT RUN.
+
+Реестр `~/models/graph-rag-shared/registry.json` соответствует `config/scv2_models.lock.json` по всем пяти записям. SHA-256 всех 26 файлов PASS (E5 9, GLiNER 6, RelEx 8, ONNX 2, Hy-MT3 1). Исполнение моделей и совместимость H4 остаются на INT-RET-001/1.
 
 Файлы RESEARCH и исходный Neo4j сохранялись read-only. Готовые данные и модели не коммитятся. Пользовательские данные, старые revision pointers, legacy graph/Qdrant и общий source volume не удалялись. Тестовые контейнеры с синтетическими данными отдельны от `article-analysis`.
 
@@ -49,7 +68,7 @@ Exact canonical graph digest (keys, properties, directions) совпал с ис
 | Чтение frozen source + восстановление + графовая сверка, без SHA prepass | 62,459 s |
 | Peak process RSS (Windows peak working set) | 653 766 656 bytes (~623,5 MiB) |
 
-Это logical size и измерение source extraction, включая пропуск исходной 1,23 GB истории. Дисковый footprint полного нового Neo4j (original diagnostic properties сохраняются), PG TOAST/indexes, Qdrant и DB load time Corpus200 пока NOT RUN. Команда `verification` выведет actual DB load seconds, PG table sizes, peak RSS, graph digest и counts. Синтетическая проверка 5→7 документов также измерена отдельно ниже.
+Это измерения исходных файлов. Результаты реальной проверки БД приведены выше.
 
 ### Unit и live isolated (PASS)
 
@@ -81,7 +100,7 @@ docker stop scv2-storage-test-pg-v6 scv2-storage-test-neo4j-v6 scv2-storage-test
 
 Actual DB read-back synthetic: initial 5 документов, 5 entities, 4 concepts, 14 nodes/14 edges, 5/5 Qdrant points; final 7 документов, 7 entities, 4 concepts, 18 nodes/18 edges, 7/7 points. Initial digest `4d2279d1023b5a8c637e6a2303f765e284c54baf24ee6a01dbe171d2c599ee97`, final `ef23b61ca549261b0e826991b9fc646b5807eaec6ae7b0e6922792b75088ce1a`. PG SCV2 relations total 376 832→425 984 bytes (allocated pages/indexes including cleared patch table). State restore: 0,098363 s initial и 0,176549 s final в проверке v5. Повторная независимая проверка в свежем Python процессе с доступом только к synthetic БД: restore 0,132192 s, peak RSS 166 625 280 bytes. Эти числа относятся к synthetic fixture. Corpus-level downstream quality этим тестом не измерялась.
 
-### Preflight и модели
+### Историческая проверка до запуска владельцем (18.12)
 
 ```powershell
 $env:PYTHONPATH = 'src'
@@ -97,12 +116,14 @@ Model lock `config/scv2_models.lock.json`: E5 8 pinned, GLiNER 5, RelEx 4, ONNX 
 
 ### Ограничения
 
-- Actual Corpus200 DB import/replay, целостность после записи 9613/34845, actual dense/entity vector counts, DB-load metrics, actual backup и restore — **NOT RUN**.
+- Физическое восстановление и повторный импорт реального Corpus200 не проверялись.
 - Backup runner проверяет PG dump через pg_restore list/full decode, offline tar archives через чтение и SHA. Binary streaming helper smoke на 256 bytes PASS. Репетиция восстановления полного реального backup — NOT RUN.
 - Storage API staged. Full ingestion, Airflow, H4 ONNX/Vulkan parity, FROZEN retrieval, public switch и legacy retirement — отдельные задачи. Новые retrieval runs должны использовать shared lease `Storage.reader()`. Exact CPU FP64 остаётся авторитетным. Qdrant Dot выбран для сохранения необработанного FP32 Name/S1 без нормализации, ANN parity не заявляется. Point payload generation обозначает introduced generation. Поле generation изменённого concept/membership обозначает поколение записи, у неизменённых строк и исходного anchor сохраняется историческое значение. Текущий состав определяется PG staged IndexMember и scv2_generation.
 - Historical graph properties сохраняются при initial import. Удаление избыточных diagnostics, изменение namespace/thresholds, re-cluster/re-embedding, отдельная collection концептов и EE/SIMILAR_TO в graph retrieval не выполнялись.
 
 ## Запуск владельцем (PowerShell из корня MAIN)
+
+Для проверки уже загруженной generation достаточно настроить окружение и выполнить `& $Py scripts/scv2_storage.py verification` при остановленных writers. Источник и его пароль для verification не нужны. [Локальные прокси и диагностика PostgreSQL](../../LOCAL_ADMIN.md). Далее приведён исходный порядок первичного импорта для отдельного стенда.
 
 **ВНИМАНИЕ: BACKUP И МИГРАЦИЯ CORPUS200 ЗАТРАТНЫ ПО ДИСКУ И ВРЕМЕНИ.** Сохранить maintenance окно: API/worker и Airflow writers/readers остановлены. На этапе preflight разрешены только read-only запросы к старым хранилищам. Исходный snapshot и source Neo4j остаются защищёнными. Команды не переключают runtime.
 
@@ -115,7 +136,7 @@ $Py = '.\.venv\Scripts\python.exe'
 $env:PYTHONPATH = 'src'
 # Указать действительные имя роли и имя DB из существующего MAIN, по умолчанию article_app/article_analysis.
 $pgPwd = [System.Net.NetworkCredential]::new('', (Read-Host 'MAIN PostgreSQL password' -AsSecureString)).Password
-$env:SCV2_DATABASE_URL = "postgresql+psycopg://article_app:$([Uri]::EscapeDataString($pgPwd))@127.0.0.1:5432/article_analysis"
+$env:SCV2_DATABASE_URL = "postgresql+psycopg://article_app:$([Uri]::EscapeDataString($pgPwd))@127.0.0.1:15432/article_analysis"
 Remove-Variable pgPwd
 $env:SCV2_SOURCE_NEO4J_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host 'Source Neo4j password' -AsSecureString)).Password
 $env:SCV2_NEO4J_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host 'New MAIN Neo4j password' -AsSecureString)).Password
@@ -133,7 +154,10 @@ $Backup = "data/scv2/backup-$(Get-Date -Format yyyyMMdd-HHmmss)/manifest.json"
 & $Py scripts/scv2_storage.py dry-run
 if ($LASTEXITCODE -ne 0) { throw 'Frozen source verification failed' }
 docker start article-analysis-postgres-1 article-analysis-qdrant-1 article-analysis-neo4j-1
-docker start article-analysis-postgres-local-proxy-1 article-analysis-qdrant-local-proxy-1 article-analysis-neo4j-bolt-proxy-1
+docker start article-analysis-neo4j-bolt-proxy-1
+$Local = @('compose','--env-file','.env','--env-file','.env.secrets','-p','article-analysis','-f','compose.yaml','-f','compose.local-access.yaml','--profile','local-access')
+docker @Local up -d --no-deps postgres-local-proxy qdrant-local-proxy
+if ($LASTEXITCODE -ne 0) { throw 'Local proxies unavailable' }
 # Дождаться готовности существующих DB. Выполняются только SELECT/READ queries.
 & $Py scripts/scv2_storage.py preflight --preflight $Preflight
 if ($LASTEXITCODE -ne 0) { throw 'Preflight blocked' }
@@ -160,6 +184,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Model registry verification failed' }
 docker start article-analysis-qdrant-1 article-analysis-qdrant-local-proxy-1
 docker compose -p article-analysis -f compose.scv2-storage.yaml up -d --no-deps --wait neo4j-main
 if ($LASTEXITCODE -ne 0) { throw 'New Neo4j unavailable' }
+docker @Local up -d --no-deps neo4j-main-local-proxy
+if ($LASTEXITCODE -ne 0) { throw 'Bolt proxy unavailable' }
 ```
 
 Новый том `article-analysis_neo4j_v2_data`, host Bolt 27687 только loopback. Старый source/legacy Neo4j volume остаётся. `~/models/graph-rag-shared/registry.json` содержит paths и hashes. `--shared`, `--e5`, `--hymt` позволяют указать существующие общие каталоги. Runtime пока не подключён, registry для будущего H4.
@@ -209,4 +235,4 @@ Append добавляет только новые документы с гото
 
 ### Review / публикация
 
-Отдельная проверка полного набора final synthetic tests и code diff выполнена основным агентом. Scoped Ruff для новых адаптеров, runner, migration и tests PASS. Pinned donor kernel/EE/guards сохранены в исходном стиле. Graphify AST update PASS (7331 nodes, 17244 edges, 463 communities). Индекс существовал как untracked локальный artifact и оставлен локально. Публикация в MAIN отдельными логическими коммитами A/B/C/D. Live gates остаются открыты.
+Отдельная проверка полного набора final synthetic tests и code diff выполнена основным агентом. Scoped Ruff для новых адаптеров, runner, migration и tests PASS. Pinned donor kernel/EE/guards сохранены в исходном стиле. Graphify AST update PASS (7331 nodes, 17244 edges, 463 communities). Индекс существовал как untracked локальный artifact и оставлен локально. Публикация в MAIN отдельными логическими коммитами A/B/C/D. Интеграционные gates остаются открыты.
