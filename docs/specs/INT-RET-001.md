@@ -1,5 +1,20 @@
 # INT-RET-001 — Shared Concepts V2 и поиск по русскоязычным запросам
 
+## INT-RET-001/2 — FROZEN retrieval до packing
+
+Основание — [MAIN_INT_002 §5](../MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление), RESEARCH 9ae7ec99149d9c1b49a9a27ad52361895dfed8b2, COMP-RET-012, retrieval_profiles_frozen.json, MAIN 7cd7465. Только автономный src/app/frozen, локальный runner, тесты. Вход — вопрос, язык en/ru и явный профиль. Выход — generation, профили, статус, каналы, trace linking/paths/evidence, полный RRF с первым окном и PG mapping. Без публичного DTO, DDL, переключения worker, packing и legacy. Откат — не подключать адаптер.
+
+| Дано | Когда | Тогда / проверка |
+| --- | --- | --- |
+| Corpus200 STAGED | Любой поиск | Storage.reader до последнего чтения, кэш индексов ограничен generation, без пользовательского текста. PG FP64, Qdrant metadata без ANN. Pending/чужая generation блокируют чтение |
+| Hybrid | Повторы, равные scores или пустые списки | BM25 по всем chunks (NFKC, casefold, >0), Dense FP64 ≥0.80, до 200 каждый, сортировка по score DESC и ID ASC. Нет NER/linking. Пустая выдача допустима |
+| Hybrid Graph | Английский текст после H4 | E3 0.15, S1, C1 Name ≥0.80, alpha 0.50, 10/mention, stable merge 32. Neo4j FIFO A без seed_fair, 5/50/1000/200/10 с. Policy C top100 → первые 50 → 200 уникальных валидных окон. Проверить направление, namespace, revision, offsets и source IDs |
+| Два канала | Fusion | RRF K30 по уникальным документам без разрывов, первое окно первого канала сохраняется. BM25:Dense 1:1 или Graph:Dense 0.25:1. При равенстве document_id ASC |
+| Отказ графа или тайм-аут | Запрос Graph | Ошибка по умолчанию, только явное разрешение даёт degraded Hybrid с причиной. Пустой валидный Graph остаётся Graph. C2 и ошибки базового чтения не обходятся |
+| Эталон FROZEN | Read-only parity runner | Сравнить IDs, порядок, provenance и scores без округления. Несовпадение или отсутствие эталона не считается PASS |
+
+Unit и synthetic integration отдельно от owner parity. /3 отвечает за 8192, 18 digests и сквозную приёмку.
+
 ## INT-RET-001/1 — автономный H4
 
 Основание — [MAIN-INT-002 §5](../MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление), RESEARCH 9ae7ec99149d9c1b49a9a27ad52361895dfed8b2, COMP-RET-011/012, config/retrieval_profiles_frozen.json. Подзадача ограничена адаптерами src/app/h4, зависимостями, закрытым smoke и тестами. Без миграций, публичных DTO, переключения worker, изменений данных, алгоритмов поиска и packing. Откат — остановить сервис и отключить экспериментальный клиент.

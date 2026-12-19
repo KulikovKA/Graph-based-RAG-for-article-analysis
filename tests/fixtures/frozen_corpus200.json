@@ -1,0 +1,53 @@
+{
+  "generation": "d1532826-fa25-5510-9743-df36551097c9",
+  "research": "9ae7ec99149d9c1b49a9a27ad52361895dfed8b2",
+  "question": "How do neural networks classify images?",
+  "hybrid": {
+    "bm25": {
+      "count": 64,
+      "sha256": "8f82109db97ae71a77a40ec1824c3f872a50b81249cf1560c1fd3c5fac38d37e"
+    },
+    "dense": {
+      "count": 77,
+      "sha256": "de975c609212fb65fd8bf94e5da2b9cad33f1437e26e896a905c1fb74b628893"
+    },
+    "rrf": {
+      "count": 89,
+      "sha256": "23e431b77bf09dfa26dea58ede3f342403af60ad538e769945f1ec1f4da37301"
+    }
+  },
+  "hybrid_graph": {
+    "graph": {
+      "count": 4,
+      "sha256": "f36611d7ab82601b6c3e1423b5b7a6bc48153138d0abb7afb9ce4052364af7b2"
+    },
+    "dense": {
+      "count": 77,
+      "sha256": "de975c609212fb65fd8bf94e5da2b9cad33f1437e26e896a905c1fb74b628893"
+    },
+    "linking": {
+      "count": 20,
+      "sha256": "9033f1afee66e3612f7640fe2a592d56c9ec3bb75350d79ffa20806dcb068a7d"
+    },
+    "seeds": {
+      "count": 20,
+      "sha256": "e99b4b2c4be8682fbbf02a2f200182ce82f5e043180d82175cb11cc6c32fa6cd"
+    },
+    "bfs": {
+      "count": 200,
+      "sha256": "6859cc7b63f0f0e5a456c0c47f65ee7b5de3340def312d40001e73d8adb64ef2"
+    },
+    "paths": {
+      "count": 57,
+      "sha256": "76ec42175c3bc4e4b0f03d590638984a1883beb4ea90d39b6794e94bb54e6316"
+    },
+    "evidence": {
+      "count": 57,
+      "sha256": "83412fce88acc92b3b0c3c6c8a5d2f4312f014b243be8cf10d95594ec42f0b61"
+    },
+    "rrf": {
+      "count": 72,
+      "sha256": "43b1afe83025853aebdc461cc56d405a233b5544e984db5c26697b0824ef2859"
+    }
+  }
+}

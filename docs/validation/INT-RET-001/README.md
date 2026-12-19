@@ -1,3 +1,71 @@
+# INT-RET-001/2 — FROZEN Hybrid и Hybrid Graph
+
+19.12.2026. MAIN `bf30375`, RESEARCH `9ae7ec99149d9c1b49a9a27ad52361895dfed8b2`, COMP-RET-012 и retrieval_profiles_frozen.json. [SPEC](../../specs/INT-RET-001.md), [MAIN_INT_002 §5](../../MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление). Данные — Corpus200 STAGED `d1532826-fa25-5510-9743-df36551097c9`. Публичный маршрут не подключён.
+
+## Контракт и границы
+
+**IMPLEMENTED** — `app.frozen.search.FrozenSearch(storage, cpu)` для последовательного worker. Windows использует `docker=False`. Метод `search(question, language, profile)` принимает `en` или `ru`, профиль `hybrid` или `hybrid_graph`. В trace находятся query mentions, кандидаты C1, применённые seeds, BFS, пути с исходными связями и evidence, исключения и диагностика. В mapping ключ документа источника связан с UUID MAIN и ревизией. Полная выдача предназначена для внутренней обработки, не для логов.
+
+- Весь запрос под `Storage.reader()`. Перед чтением проверяется UUID, при создании индекса — происхождение, порядок, хеши, размерность и привязки. Кэш одного экземпляра ограничен этим снимком. При другом UUID нужен отдельный допуск. В кэше нет запросов или ответов пользователей.
+- PG даёт 271 FP64 chunk vector и 8425 пар Name/S1. Qdrant GET проверяет размеры и конфигурацию проекций при первом чтении соответствующего индекса. Повторного полного readback нет. Запросы к Neo4j статические, в READ transaction с тайм-аутом 10 с. Маркеры generation и catalog проверяются по исходному снимку.
+- BM25 из MAIN `7cd7465` использует общую статистику чанков, включая повторы термов запроса. Для Hybrid не загружаются веса E3. Для графа S1 строится токенизатором без предварительного усечения. Уникальные Name/Context кодируются по одной строке, как в COMP-RET-011. Ранжирование до упаковки соответствует comp_ret_004_retrieval и comp_ret_003_graph. Повтор документа в канале не расходует ранг. Выходное окно определяется порядком каналов.
+- Отказ Neo4j, E3 или C1 возвращает GraphUnavailable. Только явное `allow_hybrid=True` разрешает `status=degraded`, `requested=hybrid_graph`, `profile=hybrid`, `graph_failure`. Пустой валидный Graph остаётся Graph+Dense. Ошибки C2, несогласованная generation и нарушение целостности индекса не заменяются fallback. A0 выбирается отдельно в клиенте и на сервере.
+
+## Доказательства
+
+**TESTED — PASS**. На одном синтетическом английском вопросе из [fixture](../../../tests/fixtures/frozen_corpus200.json) проведено сравнение с исходной реализацией. Эталон рассчитан отдельно от MAIN retrieval. Использованы проверенные по SHA-256 исходные baseline-index.json, entities.json и payload.json, SnapshotTransaction и Baseline из сравнительной ветки RESEARCH `0743a4d`, lexical_scores MAIN `7cd7465`, исходные E3, QueryContexts, EntityLinkerV2, GraphRetriever, extract_evidence, policy C с разрешённым top_k=100, compact_graph_ranking и fuse_batch. Для B1 использованы закреплённый ONNX и исходные tokenize и pool_e5. Повторное получение эталона подтвердило те же хеши. В MAIN выполнялись чтения реальных PG/Neo4j/Qdrant и запрос к локальным моделям на Windows. Для сравнения checkout RESEARCH не нужен.
+
+| Этап | Результат сверки |
+| --- | --- |
+| Hybrid | BM25 64, Dense 77, RRF 89 документов |
+| Hybrid Graph | 20 кандидатов linking, 20 seeds, 200 путей BFS, 57 ранжированных путей, 4 уникальных окна после отбора первых 50, Dense 77, RRF 72 документа |
+| Evidence | Совпали ID путей, рёбер, исходных троек, окон, документов и ревизий, SHA текста, границы |
+| Scores | Сравнивались без округления. Сохранены SHA-256 упорядоченных результатов по стадиям, без текстов корпуса |
+
+Runner завершает работу с ошибкой при несовпадении стадии. Та же версия библиотек на иной платформе может отличаться последними битами FP64. Не заменять эталон результатом MAIN. Компонентные проверки с подставным хранилищем покрывают пустой граф, направление фактов, повреждённые offsets, S1, C1, лимиты, дубли, отказ, отрицательный parity и lease. Они отдельно от live smoke.
+
+**H4 — TESTED**. Чистая сборка worker-h4 без Docker cache, pip check и Linux CPU smoke прошли. A0 проверен на Windows отдельным запуском того же GGUF с нулевым offload и device none. Клиент с явным degraded=True получил A0_DEGRADED, cpu, layers=0. Реальную неисправность Vulkan не имитировали. Старый образ scv2 с ORT 1.32.0 не используется для допуска.
+
+**NOT RUN** — benchmark, packing 8192, 18 context digests, полная приёмка V5/V7, публичный E2E и переключение. Блокеров локального smoke нет. I-KG, I-CORPUS, I-AIR и релизные gates остаются открыты. Откат — не подключать FrozenSearch, изменений схемы и данных нет.
+
+## Повторная проверка владельцем
+
+Из корня MAIN в PowerShell при работающих [локальных прокси](../../LOCAL_ADMIN.md) и готовом реестре H4. Для проверки не нужны RESEARCH, source Neo4j, backup, миграция, переводчик или публичный worker. По умолчанию используются роль article_app и БД article_analysis. При иных настройках подставить фактические имена.
+
+```powershell
+$py='.venv-h4/Scripts/python.exe'
+$env:PYTHONPATH='src'
+$env:HF_HUB_OFFLINE='1'
+uv pip install --python $py -e ".[h4,scv2-storage,dev]"
+uv pip check --python $py
+$pw=[Net.NetworkCredential]::new('',(Read-Host 'MAIN PostgreSQL' -AsSecureString)).Password
+$env:SCV2_DATABASE_URL="postgresql+psycopg://article_app:$([Uri]::EscapeDataString($pw))@127.0.0.1:15432/article_analysis"
+Remove-Variable pw
+$env:SCV2_NEO4J_PASSWORD=[Net.NetworkCredential]::new('',(Read-Host 'MAIN Neo4j' -AsSecureString)).Password
+# При необходимости передать SCV2_QDRANT_API_KEY из локального хранилища секретов.
+try {
+    & $py scripts/frozen_parity.py
+    if ($LASTEXITCODE) { throw 'FROZEN parity failed' }
+} finally {
+    Remove-Item Env:SCV2_DATABASE_URL,Env:SCV2_NEO4J_PASSWORD
+}
+```
+
+Контрольный запуск использовал те же подключения через защищённое окружение процесса и `runpy.run_path("scripts/frozen_parity.py",run_name="__main__")`. Отдельный эталон того же формата можно передать через `--reference`. Остальные команды приведены ниже.
+
+```powershell
+ruff check src/app/frozen scripts/frozen_parity.py tests/unit/test_frozen.py src/app/h4/cpu.py
+mypy --follow-imports=silent --untyped-calls-exclude app.scv2 src/app/frozen src/app/h4/cpu.py scripts/frozen_parity.py
+& $py -m pytest -o addopts= -q tests/unit/test_frozen.py tests/unit/test_h4.py tests/unit/test_scv2_storage.py tests/unit/test_shared_concepts.py
+docker build --no-cache -f docker/Dockerfile.worker --target worker-h4 -t article-analysis-worker:h4-frozen .
+docker run --rm --network none --entrypoint python article-analysis-worker:h4-frozen -m pip check
+$shared="$HOME/models/graph-rag-shared"
+$e5=(Get-Content "$shared/registry.json" -Raw | ConvertFrom-Json).e5.directory
+docker run --rm --network none --cap-drop=ALL  -v "${PWD}/config:/opt/app/config:ro" -v "${shared}:/shared:ro" -v "${e5}:/e5:ro" -e H4_SHARED=/shared -e H4_E5=/e5 -e HF_HUB_DISABLE_PROGRESS_BARS=1  --entrypoint python article-analysis-worker:h4-frozen -m app.h4.smoke cpu
+```
+
+Ruff PASS, 34 теста PASS. Mypy PASS по 16 файлам с исключением вызовов нетипизированного API app.scv2. Полный strict mypy с транзитивными импортами не прошёл. Входные контракты SCV2 не изменялись.
+
 # INT-RET-001/1 — аппаратный профиль H4
 
 19.12.2026. MAIN base `98dd73e`, RESEARCH `9ae7ec99149d9c1b49a9a27ad52361895dfed8b2`, COMP-RET-011/012 и config/retrieval_profiles_frozen.json. [SPEC](../../specs/INT-RET-001.md), [план §5](../../MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление), [lock](../../../config/scv2_models.lock.json). Только синтетические EN/RU запросы без доступа к корпусу.
@@ -24,7 +92,7 @@ Windows llama.cpp build 13171/88405c1af, SHA-256 `8f3d4c007ce18d85ceb1258030510c
 
 **BLOCKED** — прежний образ article-analysis-worker:scv2 без изменений содержит ORT 1.32.0 и filelock 4.2.9. Проверки выполнены в изолированном производном образе 112c84ad52ba с ORT 1.31.0 и filelock 4.2.4, с подключённым исходным кодом MAIN. Блокировки самого H4 smoke нет.
 
-**NOT RUN** — чистая сборка новой цели worker-h4, реальная авария Vulkan и A0, длительная нагрузка, публичный runtime и продуктовый E2E. Отдельно остаются /2 Hybrid и Hybrid Graph, /3 pack 8192, V5/V7, 18 context digests, I-KG, I-CORPUS и релизные проверки. Откат — завершить временный сервис и не подключать клиент.
+**Обновление /2** — чистая сборка и A0 PASS. **NOT RUN** — реальная авария Vulkan, длительная нагрузка, публичный runtime и продуктовый E2E. Отдельно остаются /3 pack 8192, V5/V7, 18 context digests, I-KG, I-CORPUS и релизные проверки. Откат — завершить временный сервис и не подключать клиент.
 
 ## Воспроизведение из корня MAIN в PowerShell
 

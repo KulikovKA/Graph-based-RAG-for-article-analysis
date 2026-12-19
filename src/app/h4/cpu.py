@@ -1,5 +1,6 @@
 """CPU-часть H4. Один экземпляр на последовательный worker."""
 
+from functools import cached_property
 from typing import Any
 
 from .models import model, versions
@@ -45,12 +46,16 @@ class CPU:
         self.session.disable_fallback()
         if self.session.get_providers() != ["CPUExecutionProvider"]:
             raise RuntimeError("Неверный EP")
+
+    @cached_property
+    def ner(self) -> QueryAnalyzer:
+        """Hybrid не открывает веса E3. Графовый профиль загружает их один раз."""
         extractor = E3Extractor(model("gliner"))
         extractor.load()
-        self.ner = QueryAnalyzer(extractor)
         self.device = str(next(extractor._model.parameters()).device)
         if self.device != "cpu":
             raise RuntimeError("GLiNER требует CPU")
+        return QueryAnalyzer(extractor)
 
     def prepare(
         self, text: str, language: str, *, docker: bool = True, degraded: bool = False
