@@ -1,4 +1,68 @@
-# Эксплуатация Shared Concepts V2 и MarianMT
+# INT-RET-001/1 — аппаратный профиль H4
+
+19.12.2026. MAIN base `98dd73e`, RESEARCH `9ae7ec99149d9c1b49a9a27ad52361895dfed8b2`, COMP-RET-011/012 и config/retrieval_profiles_frozen.json. [SPEC](../../specs/INT-RET-001.md), [план §5](../../MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление), [lock](../../../config/scv2_models.lock.json). Только синтетические EN/RU запросы без доступа к корпусу.
+
+## Объём и проверка
+
+**IMPLEMENTED** — автономный пакет `src/app/h4`. Один экземпляр `CPU()` на последовательный worker. Вызов `cpu.prepare(text, "ru")` из Docker возвращает translation с профилем, query с E3 mentions и query embedding. Для Windows передать `docker=False`. Язык задаёт вызывающая сторона. Для `en` нет HTTP. Модели и сессия сохраняются между запросами. Рабочие API и worker bootstrap не изменены.
+
+- `models.py` сверяет реестр, локальные файлы и версии до загрузки. Пути берутся из registry.json, на Linux общий каталог и E5 монтируются read-only. Использовать отдельное окружение h4 из-за разных версий filelock в shared-concepts и H4.
+- `cpu.py`, `ner.py` следуют FROZEN registry, cgraph/query_analysis.py, ner_v2/detection.py, semantic_concepts.pool_e5 и COMP-RET-011 backends/ort. Tokenizer JSON, префикс `query: `, максимум 512, динамический padding, masked mean FP32, L2 FP32 и FP64, CPU EP 8/1 sequential. E3 на CPU, standard attention, 11 описаний, threshold 0.15, точные Unicode offsets и сохранение пересечений.
+- `native.py`, `translation.py`, `c2.py` используют Hy-MT3 1.8B Q4_K_M и параметры hymt3_local.py, comp_ret_010c.technical, COMP-RET-011 recovery-v2 и COMP-RET-012. Контекст 2048, batch 512, 8/8 потоков, parallel 1, Jinja, reasoning off. Генерация зафиксирована в c2.py и проверена в test_h4.py. Первый ответ, без retry. Ошибка C2 даёт 422, недоступность upstream 503, timeout upstream 504. Тайм-аут клиента 120 с на операцию. Отмена ожидания не гарантирует остановку уже начатой генерации.
+- Служба на `127.0.0.1:18741` принимает POST /h4/translate с bearer, полями text и profile, до 8192 байт UTF-8 текста и 16384 байт тела. Docker Desktop обращается через host.docker.internal. Параметры модели и адрес llama.cpp клиент не задаёт. Не публиковать на всех интерфейсах. Служба рассчитана на локальную доверенную машину.
+
+**TESTED — PASS**. Сверка с исходными функциями без запуска benchmark подтвердила prompt, generation, 27 решений C2, описания и идентификатор E3, дедупликацию. В обоих CPU smoke два синтетических текста сверены с B0 torch FP32 из тех же локальных safetensors. Допуски COMP-RET-011 — min cosine ≥ 0.99999 и max L2 ≤ 0.002. Повторные вызовы дали те же векторы и две сущности на EN.
+
+| Среда | EP / размерность | min cosine | max L2 | RSS процесса при отчёте, байт |
+| --- | --- | ---: | ---: | ---: |
+| Windows Python 3.11.9 | CPUExecutionProvider / 384 | 0.9999999999994443 | 1.054187e-6 | 741756928 |
+| Docker Linux Python 3.11.16 | CPUExecutionProvider / 384 | 0.9999999999997216 | 7.461915e-7 | 1233186816 |
+
+Загрузчики предупреждали о типах конфигурации GLiNER и лишнем ключе embeddings.position_ids в reference BERT. Загрузка, inference и проверки выше прошли. Качество на корпусе и пиковая память не измерялись.
+
+Windows llama.cpp build 13171/88405c1af, SHA-256 `8f3d4c007ce18d85ceb1258030510c4270a4a6d4cc6273a29ac348d4a580f9a9`. Radeon 780M Vulkan0, лог загрузки подтвердил **33/33** и 1281.11 MiB model buffer. RSS llama-server после запроса 1891049472 байт. Реальный C2 PASS на Windows и через сеть article-analysis_egress из одноразового Docker worker. Отказ при несовпадении профиля, ReadTimeout при 50 мс и последующий успешный перевод PASS. Отдельный сквозной вызов `CPU().prepare(RU,"ru")` с RU из smoke.py в Docker вернул A2, 384D и две сущности при 0.15. Unit-проверки C2, 401/404, подмены параметров, 503 и частичной выгрузки являются компонентными.
+
+**BLOCKED** — прежний образ article-analysis-worker:scv2 без изменений содержит ORT 1.32.0 и filelock 4.2.9. Проверки выполнены в изолированном производном образе 112c84ad52ba с ORT 1.31.0 и filelock 4.2.4, с подключённым исходным кодом MAIN. Блокировки самого H4 smoke нет.
+
+**NOT RUN** — чистая сборка новой цели worker-h4, реальная авария Vulkan и A0, длительная нагрузка, публичный runtime и продуктовый E2E. Отдельно остаются /2 Hybrid и Hybrid Graph, /3 pack 8192, V5/V7, 18 context digests, I-KG, I-CORPUS и релизные проверки. Откат — завершить временный сервис и не подключать клиент.
+
+## Воспроизведение из корня MAIN в PowerShell
+
+Нужны уже подготовленные registry.json, модели и закреплённый llama-server.exe в PATH. В проверке использовалось отдельное окружение Python с зависимостями H4. Для новой установки выполнить `uv venv .venv-h4 --python 3.11` и `uv pip install --python .venv-h4/Scripts/python.exe ".[inference,h4]"`. Скачивание весов не требуется.
+
+```powershell
+$py='.venv-h4/Scripts/python.exe'
+$env:PYTHONPATH='src'
+$env:HF_HUB_OFFLINE='1'
+$env:HF_HUB_DISABLE_PROGRESS_BARS='1'
+uv pip check --python $py
+& $py -m app.h4.smoke cpu
+
+# Использованный вариант для уже имеющегося образа worker.
+@"
+FROM article-analysis-worker:scv2
+RUN python -m pip install --no-cache-dir --no-deps onnxruntime==1.31.0 filelock==4.2.4
+"@ | docker build -t article-analysis-worker:h4-smoke -
+docker run --rm --entrypoint python article-analysis-worker:h4-smoke -m pip check
+$shared="$HOME/models/graph-rag-shared"
+$e5=(Get-Content "$shared/registry.json" -Raw | ConvertFrom-Json).e5.directory
+docker run --rm --network none --cap-drop=ALL -v "${PWD}/src:/h4:ro" -v "${PWD}/config:/opt/app/config:ro" -v "${shared}:/shared:ro" -v "${e5}:/e5:ro" -e H4_SHARED=/shared -e H4_E5=/e5 -e HF_HUB_DISABLE_PROGRESS_BARS=1 -e PYTHONPATH=/h4 --entrypoint python article-analysis-worker:h4-smoke -m app.h4.smoke cpu
+& $py scripts/h4_bridge_smoke.py
+```
+
+Bridge smoke сам создаёт случайный временный ключ, передаёт его в контейнер через stdin и останавливает llama-server. Для новой сборки вместо производного образа доступна команда `docker build -f docker/Dockerfile.worker --target worker-h4 -t article-analysis-worker:h4-smoke .`. На Linux без Docker задать H4_SHARED и H4_E5 абсолютными путями и запустить `PYTHONPATH=src HF_HUB_OFFLINE=1 python -m app.h4.smoke cpu`.
+
+Для отдельной проверки на Windows при недоступном Vulkan задать H4_TOKEN через защищённое окружение двух терминалов (случайный URL-safe ключ от 32 символов). В первом выполнить `python -m app.h4.native --degraded-a0`, во втором `python -m app.h4.smoke mt --degraded-a0`. Ожидать A0_DEGRADED, CPU, layers=0. Для обычного A2 убрать оба флага. Завершить службу Ctrl+C. Автоматического fallback нет.
+
+Статические проверки и тесты в окружении MAIN dev прошли. 19 passed, включая 12 новых проверок.
+
+```powershell
+ruff check src/app/h4 scripts/h4_bridge_smoke.py tests/unit/test_h4.py
+mypy src/app/h4 scripts/h4_bridge_smoke.py
+python -m pytest -o addopts= -q tests/unit/test_h4.py tests/unit/test_shared_concepts.py tests/unit/test_scv2_ports.py
+```
+
+# История — эксплуатация Shared Concepts V2 и MarianMT
 
 [Спецификация INT-RET-001](../../specs/INT-RET-001.md). Адаптер переиспользует закреплённый код RESEARCH `7dea1803d8e499d70fe70a568188cbac18146a98` и проверяет SHA-256 профиля `9f8fbf55127219d622ad552e4756ed14b6a8ab9c8a9a368b3e6495e5adeb2c05`. Для поиска используются GLiNER E3 с порогом 0.15, C1 Name+S1 с порогом Name 0.85, `alpha=0.50`, Top-10 без порога Score, FIFO A200 с `seed_fair=false` и reranker C Top-5. Ограничения A200 — 200 кандидатов, 50 соседей, 1 000 связей, 5 физических переходов, 32 seeds и 10 секунд на транзакцию. Междокументные переходы идут через `HAS_SHARED_CONCEPT`.
 

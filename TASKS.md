@@ -16,7 +16,7 @@
 | RES-AGENT-001 | RESEARCH | P1 | — | ожидает (дополнительная стратегия) |
 | INT-KG-001 | INTEGRATION | P0 | — | граф VERIFIED / STAGED, остаётся проверка восстановления |
 | CORPUS-001 | INTEGRATION | P0 | INT-KG-001 | PG/Qdrant/FP64 VERIFIED / STAGED, I-CORPUS открыт |
-| INT-RET-001 | INTEGRATION | P0 | CORPUS-001 | частичная прежняя реализация, ожидает H4 и FROZEN |
+| INT-RET-001 | INTEGRATION | P0 | CORPUS-001 | /1 H4 IMPLEMENTED, TESTED Windows + Docker Linux. /2–3 и I-KG открыты |
 | INT-GROQ-001 | INTEGRATION | P0 | — | в работе |
 | INT-LR-001 | INTEGRATION | P1 | INT-RET-001, TEST-001 (MVP) | ожидает retirement после G-MVP и backup |
 | APP-CHAT-001 | APPLICATION | P0 | — | выполнено |
@@ -38,7 +38,7 @@
 **SCV2-STORAGE-001 — COMPLETE / VERIFIED / STAGED.** [SPEC](docs/specs/SCV2-STORAGE-001.md) · [Результаты Corpus200](docs/validation/SCV2-STORAGE-001/README.md). Runtime сохраняет прежний маршрут.
 
 1. INT-KG-001 / CORPUS-001 — провести restore и проверку restart/replay на отдельном стенде, завершить сверку V1–V6 для I-CORPUS.
-2. INT-RET-001/1 — проверить H4 на Windows/Linux. Далее подключить reader lease на весь запрос, E5 384D, Hy-MT3/C2, Hybrid и Hybrid Graph, K=30 и pack 8192. Проверить 18 context digests, fallback и I-KG.
+2. INT-RET-001/2–3 — подключить reader lease на весь запрос, E5 384D, Hy-MT3/C2, Hybrid и Hybrid Graph, K=30 и pack 8192. Проверить 18 context digests, fallback и I-KG.
 3. APP-AIR-001 — проверить инкремент, восстановление и ACK на I-AIR. Проверить оба режима, изоляцию, provenance, Groq после I-SEC и rollback перед отдельным switch. Вывод legacy после G-MVP.
 
 | Этап | Последовательность P0 | Выход |
@@ -161,7 +161,7 @@ G-TEST, G-EXTERNAL и G-FINAL задают приёмку, пока подгот
 ### INT-RET-001 — Linking, обход и ранжирование путей
 
 - **Перенос Shared Concepts V2 и перевод запросов.** [Спецификация](docs/specs/INT-RET-001.md) · [Инструкция и результаты проверки](docs/validation/INT-RET-001/README.md).
-- **Обновлённый целевой профиль.** Частичная прежняя интеграция использует внешний SCV2 top-5 и MarianMT. /1 переиспользовать проверенные готовые E5-small-v2 384D ONNX, Hy-MT3 1.8B Q4_K_M native Vulkan, GLiNER weights и C2; принять H4 Linux/Windows smoke. /2 Hybrid Graph (Graph+Dense) и Hybrid (BM25+Dense) через чистые primitives MAIN `7cd7465` и FROZEN kernels с exact FP64; /3 original 8192 E5 context packing, источники, scoped DTO и cache identity. [MAIN-INT-002](docs/MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление). Prerequisite — staged Corpus200 generation (CORPUS-001).
+- **Обновлённый целевой профиль.** Частичная прежняя интеграция использует внешний SCV2 top-5 и MarianMT. /1 **IMPLEMENTED / TESTED** — [H4 smoke](docs/validation/INT-RET-001/README.md), E5 384D CPU ONNX, Hy-MT3 A2 Vulkan 33/33, GLiNER 0.15 и C2 на синтетических вопросах. A0 live NOT RUN. Публичный runtime прежний. /2 Hybrid Graph (Graph+Dense) и Hybrid (BM25+Dense) через чистые primitives MAIN `7cd7465` и FROZEN kernels с exact FP64; /3 original 8192 E5 context packing, источники, scoped DTO и cache identity. [MAIN-INT-002](docs/MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление). Prerequisite — staged Corpus200 generation (CORPUS-001).
 - **Цель.** Дать обоим режимам одинаковый проверенный retrieval pipeline на готовом Corpus200 без изменений алгоритмической семантики FROZEN.
 - **Файлы.** `src/app/services/retrieval.py`, `src/app/services/rerank.py`, `src/app/services/evidence_pack.py`, доменные порты, Neo4j/Qdrant adapters, `tests/integration/test_retrieval.py`, `tests/unit/test_evidence_pack.py`.
 - **Приёмка и тесты.** P5–P10, V5/V7, 18 context digests по фиксированной выборке, H4 smoke. Устаревший seed, navigation edge и invalid offsets не дают фактического доказательства. Не добавлять reranking документов, extra filtering, feature queries или иной packing в frozen path. Degradation explicit Hybrid, old serving на период rollback. Старый INT-RET-001 spec/validation относятся к прежнему профилю.

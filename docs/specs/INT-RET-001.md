@@ -1,6 +1,19 @@
 # INT-RET-001 — Shared Concepts V2 и поиск по русскоязычным запросам
 
-> **Историческая SPEC прежнего переходного профиля.** После ADR-018 действующий целевой профиль — COMP-RET-012: Hybrid Graph (Graph+Dense) и Hybrid (BM25+Dense), exact FP64, E5 CPU ONNX, Hy-MT3 Vulkan/C2, 8192 E5 tokens и 20 документов на migrated Corpus200. Прежняя реализация top-5/Marian и runtime checkout остаётся свидетельством своего объёма. При начале INT-RET-001/1 обновить SPEC по [MAIN-INT-002](../MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление) и V5/V7, сохранить прежние доказательства. Запрет прежней SPEC на перенос Corpus200 и готовых моделей замещён решением владельца. Новое source/index generation, rollback и standalone обязательны.
+## INT-RET-001/1 — автономный H4
+
+Основание — [MAIN-INT-002 §5](../MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление), RESEARCH 9ae7ec99149d9c1b49a9a27ad52361895dfed8b2, COMP-RET-011/012, config/retrieval_profiles_frozen.json. Подзадача ограничена адаптерами src/app/h4, зависимостями, закрытым smoke и тестами. Без миграций, публичных DTO, переключения worker, изменений данных, алгоритмов поиска и packing. Откат — остановить сервис и отключить экспериментальный клиент.
+
+| Дано | Когда | Тогда / проверка |
+| --- | --- | --- |
+| Общий registry и lock | Старт процесса | Локальные файлы проверены по SHA-256, ошибка версии или повреждение блокируют загрузку. Одна сессия на модель на экземпляр worker |
+| Синтетический EN | Подготовка запроса | Без HTTP, E3 0.15 с точными offsets, E5 B1 CPU EP 384D. Сравнение с B0 torch FP32 по COMP-RET-011, min cosine ≥ 0.99999, max L2 ≤ 0.002 |
+| Синтетический RU | Вызов из Docker через host.docker.internal | Только фиксированный перевод, bearer и loopback, первый ответ C2. На Windows подтверждены буфер Vulkan и 33/33. A0 только явный degraded режим с отдельным выбором клиента и сервера |
+| Пустой ввод, invalid C2, отказ, timeout, неверный токен, чужой маршрут, частичный offload | Обработка запроса | Явная ошибка без подмены текста, повторов и скрытого переключения. Unit и smoke без вывода текста и ключей |
+
+Windows и Linux smoke фиксируют версии, устройство, RAM и метрики отдельно. I-KG и V5/V7 остаются открыты до следующих блоков.
+
+> **Историческая SPEC прежнего переходного профиля.** После ADR-018 действующий целевой профиль — COMP-RET-012: Hybrid Graph (Graph+Dense) и Hybrid (BM25+Dense), exact FP64, E5 CPU ONNX, Hy-MT3 Vulkan/C2, 8192 E5 tokens и 20 документов на migrated Corpus200. Прежняя реализация top-5/Marian и runtime checkout остаётся свидетельством своего объёма. Текущая SPEC выше следует [MAIN-INT-002](../MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление) и V5/V7. Прежние доказательства сохранены. Запрет прежней SPEC на перенос Corpus200 и готовых моделей замещён решением владельца. Новое source/index generation, rollback и standalone обязательны.
 
 Источник алгоритмов — RESEARCH `7dea1803d8e499d70fe70a568188cbac18146a98`, штатный `scripts/search_shared_concepts_v2.py` и `config/shared_concepts_v2_search.json` (`a5a9030`). Из статусов источника следует отдельная приёмка FIFO BFS A200 и сохранение действующих baseline GLiNER/Linking/Reranking. Перенос использует исходные функции RESEARCH в закреплённом checkout. Существующие профиль MAIN, dense, lexical и document rerank сохраняются. Откат — отключение канала Shared Concepts V2 и/или переводчика. Миграция баз, перестроение графа и индексов, перенос весов и изменение корпуса исключены.
 
