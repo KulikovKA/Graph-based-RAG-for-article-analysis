@@ -16,6 +16,7 @@ from app.scv2.import_corpus200 import (
     SOURCE_GENERATION,
 )
 from app.scv2.kernel import Entity, digest
+from app.scv2.publication import published
 from app.scv2.state import read_entity
 from app.scv2.vectors import COLLECTIONS
 
@@ -37,7 +38,16 @@ def projection(store: Any, role: str, count: int) -> None:
 
 class Corpus:
     def __init__(self, session: Any, store: Any) -> None:
-        identity = db.singleton(session)["identity"]
+        state = db.singleton(session)
+        identity = state["identity"]
+        self.manifest, self.lineage = published(session, state["current_id"])
+        counts = self.manifest["counts"]
+        self.entity_count = counts["RELEXEntity"]
+        if (
+            db.stored_corpus_digest(session, identity["dense_recipe"])
+            != self.manifest["corpus_digest"]
+        ):
+            raise ValueError("Корпус не соответствует опубликованной generation")
         if (
             identity["source_commit"] != SOURCE_COMMIT
             or identity["source_generation"] != SOURCE_GENERATION
@@ -74,8 +84,8 @@ class Corpus:
             vectors.append(row["vector"])
         self.matrix = np.stack(vectors)
         if (
-            len(self.docs) != 200
-            or self.matrix.shape != (271, 384)
+            len(self.docs) != counts["RELEXDocument"]
+            or self.matrix.shape != (len(self.chunks), 384)
             or not np.allclose(np.linalg.norm(self.matrix, axis=1), 1, atol=1e-5)
         ):
             raise ValueError("Неверный индекс Corpus200")
@@ -84,7 +94,7 @@ class Corpus:
         self.recipe = identity["recipe_hash"]
 
     def entities(self, session: Any, store: Any) -> Iterator[Entity]:
-        projection(store, "entities", 8425)
+        projection(store, "entities", self.entity_count)
         rows = session.execute(select(schema.entity).execution_options(yield_per=100)).mappings()
         count = 0
         for row in rows:
@@ -94,7 +104,7 @@ class Corpus:
                 raise ValueError("Неверная ревизия сущности")
             count += 1
             yield entity
-        if count != 8425:
+        if count != self.entity_count:
             raise ValueError("Неполная проекция сущностей")
 
     def mapping(self, did: str) -> dict[str, Any]:

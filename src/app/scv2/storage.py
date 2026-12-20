@@ -140,7 +140,7 @@ class Storage:
             db.publish(session, update_id, manifest)
             return update_id
 
-    def append(self, documents, chunks, entities, nodes, edges):
+    def append(self, documents, chunks, entities, nodes, edges, *, expected_parent=None):
         """Готовые документы/chunks (row, FP64), Entity и RELEX payload без концептов."""
         documents, chunks, entities = list(documents), list(chunks), list(entities)
         nodes, edges = list(nodes), list(edges)
@@ -161,6 +161,8 @@ class Storage:
             state = db.singleton(session)
             if state is None or state["current_id"] is None:
                 raise RuntimeError("Initial import required")
+            if expected_parent is not None and state["current_id"] != expected_parent:
+                raise RuntimeError("Родительское поколение изменилось, повторите проверку дублей")
             old = (
                 session.execute(
                     select(schema.ledger).where(schema.ledger.c.request_hash == request_hash)

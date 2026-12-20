@@ -110,6 +110,7 @@ _V2_CONCEPT_ADJACENCY = _V2_ADJACENCY_QUERY.format(label="RELEXConcept")
 class SharedConceptsGeneration:
     generation: str
     catalog_sha256: str
+    revisions: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if not all(
@@ -323,8 +324,9 @@ class GraphRetriever:
                     if "RELEXEntity" not in hlabels or "RELEXConcept" not in tlabels:
                         continue
                     if self.generation and (
-                        props.get("generation") != self.generation.generation
-                        or tail.get("generation") != self.generation.generation
+                        props.get("generation") != tail.get("generation")
+                        or props.get("generation")
+                        not in (self.generation.revisions or {self.generation.generation})
                     ):
                         raise ValueError(
                             "Shared Concepts V2 membership or concept generation mismatch"

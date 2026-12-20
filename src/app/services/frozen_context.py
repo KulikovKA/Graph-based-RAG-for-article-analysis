@@ -258,11 +258,9 @@ def retrieve(
     allow_hybrid: bool,
     cache: ScopedStageCache | None,
 ) -> FrozenContext:
-    from app.frozen.index import GENERATION
-
-    if str(generation_id) != GENERATION:
-        raise ValueError("Ожидалась другая generation")
-    with engine.operation(question, language, profile, allow_hybrid=allow_hybrid) as (
+    with engine.operation(
+        question, language, profile, allow_hybrid=allow_hybrid, expected_generation=generation_id
+    ) as (
         session,
         result,
     ):

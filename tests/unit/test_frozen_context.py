@@ -178,7 +178,9 @@ def test_service_keeps_lease_and_skips_legacy(monkeypatch):
     events = []
 
     @contextmanager
-    def operation(question, language, profile, *, allow_hybrid):
+    def operation(question, language, profile, *, allow_hybrid, expected_generation):
+        if str(expected_generation) != GENERATION:
+            raise ValueError("Другое поколение")
         events.append("lease")
         try:
             yield (

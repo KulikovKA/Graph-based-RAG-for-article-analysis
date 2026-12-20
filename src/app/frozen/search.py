@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from threading import RLock
 from typing import Any
+from uuid import UUID
 
 import httpx
 import numpy as np
@@ -48,11 +49,14 @@ class SingleEncoder:
 
 
 def traversal(
-    graph: Any, seeds: list[Seed], docs: dict[str, dict[str, Any]]
+    graph: Any,
+    seeds: list[Seed],
+    docs: dict[str, dict[str, Any]],
+    lineage: frozenset[str] = frozenset(),
 ) -> tuple[RetrievalResult, dict[str, dict[str, Any]]]:
     if graph.namespace != NAMESPACE:
         raise ValueError("Чужой namespace")
-    generation = SharedConceptsGeneration(SOURCE_GENERATION, HASHES["catalog.json"])
+    generation = SharedConceptsGeneration(SOURCE_GENERATION, HASHES["catalog.json"], lineage)
     bfs = GraphRetriever(graph.driver, namespace=NAMESPACE, generation=generation)
     limits = TraversalLimits(
         max_hops=5,
@@ -93,10 +97,14 @@ def traversal(
 
 
 def graph_channel(
-    text: str, graph: Any, docs: dict[str, dict[str, Any]], linked: dict[str, Any]
+    text: str,
+    graph: Any,
+    docs: dict[str, dict[str, Any]],
+    linked: dict[str, Any],
+    lineage: frozenset[str] = frozenset(),
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     seeds = linked["seeds"][:32]
-    raw, documents = traversal(graph, seeds, docs)
+    raw, documents = traversal(graph, seeds, docs, lineage)
     evidence = extract_evidence(
         raw["paths"], documents, namespace=NAMESPACE, graph_fingerprint=FINGERPRINT
     )
@@ -121,9 +129,17 @@ def graph_channel(
 
 class FrozenSearch:
     def __init__(
-        self, storage: Storage, cpu: CPU, *, docker: bool = True, degraded_a0: bool = False
+        self,
+        storage: Storage,
+        cpu: CPU,
+        *,
+        docker: bool = True,
+        degraded_a0: bool = False,
+        initial_only: bool = False,
     ) -> None:
         self.storage = storage
+        self.initial_only = initial_only
+        self.loaded_generation: UUID | None = None
         self.cpu = cpu
         self.docker = docker
         self.degraded_a0 = degraded_a0
@@ -135,6 +151,13 @@ class FrozenSearch:
         assert self.index is not None
         try:
             if self.linker is None:
+                if not self.initial_only:
+                    counts, checksum = self.storage.graph.digest()
+                    if (
+                        counts != self.index.manifest["counts"]
+                        or checksum != self.index.manifest["graph_digest"]
+                    ):
+                        raise ValueError("Граф не соответствует manifest")
                 tokenizer = type(self.cpu.tokenizer).from_str(self.cpu.tokenizer.to_str())
                 tokenizer.no_truncation()
                 self.linker = EntityLinkerV2(
@@ -147,6 +170,8 @@ class FrozenSearch:
             if exc.response.status_code not in (502, 503, 504):
                 raise
             raise GraphUnavailable("Qdrant:unavailable") from exc
+        except (ServiceUnavailable, SessionExpired, ConnectionError, TimeoutError) as exc:
+            raise GraphUnavailable("Neo4j:" + type(exc).__name__) from exc
         except (httpx.NetworkError, httpx.TimeoutException) as exc:
             raise GraphUnavailable("Qdrant:" + type(exc).__name__) from exc
         try:
@@ -158,7 +183,9 @@ class FrozenSearch:
         except (TimeoutError, ConnectionError) as exc:
             raise GraphUnavailable("C1:" + type(exc).__name__) from exc
         try:
-            rows, trace = graph_channel(text, self.storage.graph, self.index.docs, linked)
+            rows, trace = graph_channel(
+                text, self.storage.graph, self.index.docs, linked, self.index.lineage
+            )
         except Neo4jError as exc:
             if exc.code not in (
                 "Neo.TransientError.General.DatabaseUnavailable",
@@ -182,17 +209,27 @@ class FrozenSearch:
 
     @contextmanager
     def operation(
-        self, question: str, language: str, profile: str, *, allow_hybrid: bool = False
+        self,
+        question: str,
+        language: str,
+        profile: str,
+        *,
+        allow_hybrid: bool = False,
+        expected_generation: UUID | None = None,
     ) -> Iterator[tuple[Any, dict[str, Any]]]:
         if profile not in ("hybrid", "hybrid_graph"):
             raise ValueError("Неизвестный профиль")
         with self.lock, self.storage.reader() as (generation, session):
-            if str(generation) != GENERATION:
+            if expected_generation is not None and generation != expected_generation:
+                raise ValueError("Ожидалась другая generation")
+            if self.initial_only and str(generation) != GENERATION:
                 raise ValueError("Ожидается staged Corpus200")
             mt = self.translation(question, language)
             text = mt["text"]
-            if self.index is None:
+            if self.index is None or generation != self.loaded_generation:
                 self.index = Corpus(session, self.storage.vectors)
+                self.linker = None
+                self.loaded_generation = generation
             index = self.index
             dense = ranked(index.chunks, index.matrix @ self.cpu.embed([text])[0], dense=True)
             actual = profile

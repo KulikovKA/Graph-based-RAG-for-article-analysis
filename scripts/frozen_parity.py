@@ -19,7 +19,7 @@ def main() -> None:
     args = parser.parse_args()
     reference = json.loads(args.reference.read_bytes())
     with stores() as storage:
-        failures = compare(FrozenSearch(storage, CPU(), docker=False), reference)
+        failures = compare(FrozenSearch(storage, CPU(), docker=False, initial_only=True), reference)
     if failures:
         raise SystemExit("FAIL: " + ", ".join(failures))
     print("PASS Hybrid + Hybrid Graph: channels, linking, BFS, paths, evidence, RRF")

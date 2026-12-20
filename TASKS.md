@@ -21,7 +21,7 @@
 | INT-LR-001 | INTEGRATION | P1 | INT-RET-001, TEST-001 (MVP) | ожидает retirement после G-MVP и backup |
 | APP-CHAT-001 | APPLICATION | P0 | — | выполнено |
 | APP-GUARD-001 | APPLICATION | P0 | — | в работе |
-| APP-AIR-001 | APPLICATION | P0 | INT-RET-001 | в работе, новый product increment ожидает переноса |
+| APP-AIR-001 | APPLICATION | P0 | INT-RET-001 | /1 IMPLEMENTED / TESTED на синтетических статьях. /2 и I-AIR открыты |
 | APP-MEM-001 | APPLICATION | P0 | — | в работе |
 | APP-AGENT-001 | APPLICATION | P0 | — | ожидает |
 | APP-GRAPH-001 | APPLICATION | P0 | — | в работе |
@@ -39,7 +39,7 @@
 
 1. INT-KG-001 / CORPUS-001 — провести restore и проверку restart/replay на отдельном стенде, завершить сверку V1–V6 для I-CORPUS.
 2. INT-RET-001/3 — [пилот V7](docs/validation/INT-RET-001/README.md) PASS на staged Corpus200. Далее проверить пользовательские сценарии, исторические источники и rollback на отдельном стенде до решения о switch. I-KG открыт.
-3. APP-AIR-001 — проверить инкремент, восстановление и ACK на I-AIR. Проверить оба режима, изоляцию, provenance, Groq после I-SEC и rollback перед отдельным switch. Вывод legacy после G-MVP.
+3. APP-AIR-001/2 — подключить разрешённый OpenAlex adapter и product DAG. Малый add-only pilot и приёмка I-AIR требуют отдельного разрешения на запись. Проверить оба режима, изоляцию, provenance, Groq после I-SEC и rollback перед отдельным switch. Вывод legacy после G-MVP.
 
 | Этап | Последовательность P0 | Выход |
 | --- | --- | --- |
@@ -203,7 +203,9 @@ G-TEST, G-EXTERNAL и G-FINAL задают приёмку, пока подгот
 
 ### APP-AIR-001 — Инкрементальный Airflow ingestion
 
-- **Цель.** После migration и I-KG переносить E3/RelEx/ER/E5/SCV2 ядра для новых документов, не пересчитывать initial Corpus200. /1 восстановление exact catalog/centroids/lineage и алгоритмы инкремента; /2 existing product Airflow source adapters, bounded update/outbox, complete generation и rollback. RESEARCH DAG сохраняют source endpoints.
+- **/1 IMPLEMENTED / TESTED** — [SPEC](docs/specs/APP-AIR-001.md), [отчёт](docs/validation/APP-AIR-001/README.md). Локальный E3 → RelEx Base → document ER → E5 PyTorch → DB-native SCV2. Реальные модели проверены на одной вымышленной статье. В отдельном стенде с подставным inference проверены 3 поколения, междокументные концепты, reader, инвалидация индексов, частичный сбой и resume. Corpus200 не изменялся. /2, реальный pilot, V8/V9 и I-AIR остаются открыты.
+
+- **Цель.** После migration и I-KG переносить E3/RelEx/ER/E5/SCV2 ядра для новых документов, не пересчитывать initial Corpus200. /1 восстановление exact catalog/centroids/lineage и алгоритмы инкремента. /2 existing product Airflow source adapters, bounded update/outbox, complete generation и rollback. RESEARCH DAG сохраняют source endpoints.
 - **Файлы.** `airflow/dags/`, `compose.yaml`, `src/app/workers/ingest.py`, product domain kernels, adapters/outbox и tests. В runtime нет research runners/mounts.
 - **Приёмка и тесты.** P2–P4 исходного аудита, V3/V6/V8–V9, I-AIR. Synthetic fixtures, затем малый разрешённый новый OpenAlex abstract; exact spans, membership, repeat, empty delta, partial ACK failure и restore. Immutable initial Corpus200, old serving и исторический snapshot доступны. Изменённые ревизии и EPO/fulltext имеют свои acceptance при расширении scope.
 - **Независимый старт.** E3/RelEx/ER/SCV2 и DAG можно готовить на fixtures, реальные инкременты после migration/parity.

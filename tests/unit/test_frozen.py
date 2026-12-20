@@ -69,6 +69,7 @@ class Tokenizer:
 
 
 class Fake:
+    lineage = frozenset({SOURCE_GENERATION})
     active = False
     calls = 0
     generation = GENERATION
@@ -209,7 +210,7 @@ class Fake:
 def engine(monkeypatch):
     fake = Fake()
     monkeypatch.setattr(search, "Corpus", lambda session, vectors: session)
-    return search.FrozenSearch(fake, fake), fake
+    return search.FrozenSearch(fake, fake, initial_only=True), fake
 
 
 def test_synthetic(engine):
@@ -280,7 +281,7 @@ def test_query_context_is_s1():
 
 
 def test_seeds_and_budget(monkeypatch):
-    def traversal(graph, seeds, docs):
+    def traversal(graph, seeds, docs, lineage):
         assert len(seeds) == 32
         raise TimeoutError
 

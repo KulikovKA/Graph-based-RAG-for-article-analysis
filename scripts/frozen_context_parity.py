@@ -100,7 +100,7 @@ async def run(en_only: bool) -> None:
     cases, oracle = pilot()
     failed = False
     with stores() as storage:
-        engine = Pilot(storage, CPU(), docker=False)
+        engine = Pilot(storage, CPU(), docker=False, initial_only=True)
         tokenizer = WordPiece(engine.cpu.tokenizer)
         owner, chat = uuid4(), uuid4()
         for case in cases:
