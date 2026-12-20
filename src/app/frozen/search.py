@@ -1,11 +1,13 @@
 """Два профиля FROZEN. Все чтения выполняются внутри Storage.reader()."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from threading import RLock
 from typing import Any
 
 import httpx
 import numpy as np
-from neo4j.exceptions import DriverError, Neo4jError
+from neo4j.exceptions import Neo4jError, ServiceUnavailable, SessionExpired
 
 from app.h4.cpu import CPU
 from app.h4.translation import translate
@@ -98,6 +100,12 @@ def graph_channel(
     evidence = extract_evidence(
         raw["paths"], documents, namespace=NAMESPACE, graph_fingerprint=FINGERPRINT
     )
+    if any(
+        edge["edge"]["type"] == "RELEX_REL" and edge["status"] != "valid"
+        for bundle in evidence
+        for edge in bundle["edges"]
+    ):
+        raise ValueError("Нарушена целостность evidence")
     ranking = rerank_paths(text, raw, evidence, seeds, policy="C", top_k=100)
     windows = _windows(ranking["paths"][:50], 200)
     trace = dict(
@@ -135,31 +143,53 @@ class FrozenSearch:
                     encoder=SingleEncoder(self.cpu),
                     namespace=NAMESPACE,
                 )
-        except httpx.HTTPError as exc:
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code not in (502, 503, 504):
+                raise
+            raise GraphUnavailable("Qdrant:unavailable") from exc
+        except (httpx.NetworkError, httpx.TimeoutException) as exc:
             raise GraphUnavailable("Qdrant:" + type(exc).__name__) from exc
         try:
             analysis = self.cpu.ner.analyze(text)
-        except (RuntimeError, ValueError, OSError) as exc:
+        except (TimeoutError, ConnectionError) as exc:
             raise GraphUnavailable("E3:" + type(exc).__name__) from exc
         try:
             linked = self.linker.link(analysis, LinkingPolicy(0.80, 0.50, 10))
-        except (RuntimeError, ValueError, TimeoutError) as exc:
+        except (TimeoutError, ConnectionError) as exc:
             raise GraphUnavailable("C1:" + type(exc).__name__) from exc
         try:
             rows, trace = graph_channel(text, self.storage.graph, self.index.docs, linked)
-        except (DriverError, Neo4jError, TimeoutError, ConnectionError, ValueError) as exc:
+        except Neo4jError as exc:
+            if exc.code not in (
+                "Neo.TransientError.General.DatabaseUnavailable",
+                "Neo.ClientError.Transaction.TransactionTimedOut",
+                "Neo.TransientError.Transaction.TransactionTimedOut",
+            ):
+                raise
+            raise GraphUnavailable("Neo4j:unavailable") from exc
+        except (ServiceUnavailable, SessionExpired, TimeoutError, ConnectionError) as exc:
             raise GraphUnavailable(type(exc).__name__) from exc
         return rows, dict(trace, analysis=analysis)
 
     def search(
         self, question: str, language: str, profile: str, *, allow_hybrid: bool = False
     ) -> dict[str, Any]:
+        with self.operation(question, language, profile, allow_hybrid=allow_hybrid) as (_, result):
+            return result
+
+    def translation(self, question: str, language: str) -> dict[str, Any]:
+        return translate(question, language, docker=self.docker, degraded=self.degraded_a0)
+
+    @contextmanager
+    def operation(
+        self, question: str, language: str, profile: str, *, allow_hybrid: bool = False
+    ) -> Iterator[tuple[Any, dict[str, Any]]]:
         if profile not in ("hybrid", "hybrid_graph"):
             raise ValueError("Неизвестный профиль")
         with self.lock, self.storage.reader() as (generation, session):
             if str(generation) != GENERATION:
                 raise ValueError("Ожидается staged Corpus200")
-            mt = translate(question, language, docker=self.docker, degraded=self.degraded_a0)
+            mt = self.translation(question, language)
             text = mt["text"]
             if self.index is None:
                 self.index = Corpus(session, self.storage.vectors)
@@ -180,15 +210,18 @@ class FrozenSearch:
             weight = 0.25 if actual == "hybrid_graph" else 1.0
             (rows,) = fuse_batch([first, dense], [(30, (weight, 1.0))], len(index.docs))
             channels = {"graph" if actual == "hybrid_graph" else "bm25": first, "dense": dense}
-            return dict(
-                generation=str(generation),
-                requested=profile,
-                profile=actual,
-                status="degraded" if reason else "ok",
-                graph_failure=reason,
-                translation=mt,
-                channels=channels,
-                trace=trace,
-                rrf=rows,
-                mapping={row["document_id"]: index.mapping(row["document_id"]) for row in rows},
+            yield (
+                session,
+                dict(
+                    generation=str(generation),
+                    requested=profile,
+                    profile=actual,
+                    status="degraded" if reason else "ok",
+                    graph_failure=reason,
+                    translation=mt,
+                    channels=channels,
+                    trace=trace,
+                    rrf=rows,
+                    mapping={row["document_id"]: index.mapping(row["document_id"]) for row in rows},
+                ),
             )

@@ -1,3 +1,80 @@
+# INT-RET-001/3 — контекст FROZEN и проверка V7
+
+20.12.2026. MAIN `9b9b40f` с изменениями /3, RESEARCH `9ae7ec99149d9c1b49a9a27ad52361895dfed8b2`, COMP-RET-012. [SPEC](../../specs/INT-RET-001.md), [эталоны V7](../../MAIN_INT_002.md), [параметры](../../MAIN_INT_001.md). Corpus200 STAGED `d1532826-fa25-5510-9743-df36551097c9`.
+
+**IMPLEMENTED / TESTED**. На Windows выполнены 9 переводов A2 и 18 чтений через внутренний метод backend. Совпали 9/9 переводов, 18/18 контекстов при проверке EN и 18/18 результатов маршрута RU → A2 → C2 → retrieval → packing → snapshot в памяти. Результаты относятся к этому стенду и выборке CALIBRATION. Рабочий маршрут не переключался.
+
+## Что именно сверено
+
+- Список ID и SHA-256 взят из MAIN_INT_002, все 18 значений сверены с закреплённым per_question_metrics.csv, source COMP-RET-011/D/full/H4, split CALIBRATION. [Входы](../../../tests/fixtures/frozen_pilot.json) содержат только ID, RU из questions_ru.jsonl и фактический архивный перевод из COMP-RET-011-HARDWARE/recovery-v2/EXP-21D.json, H4/pilot/warm. Проверен SHA-256 payload архива `d628c36a368b0338ed8629d5735d5dadeea26841df270cc53e6ca1986e6cf3ad`. Gold, ответы, разметка и holdout не поступают в поиск.
+- Нативный llama.cpp 13171/88405c1af подтвердил Vulkan0, 33/33 и 1281,11 МиБ буфера. Вход для каждого профиля проверен точным сравнением строк с архивным EN. При совпадении используется один общий проход от этого EN на профиль. Независимый повторный запуск с --en-only не выполнялся. При несовпадении runner выставляет H4 FAIL и использует архивный EN для проверки retrieval. В режиме --en-only H4 всегда NOT RUN.
+- Сверяются упорядоченные `window_references` по правилам comp_ret_004_evaluation.py. Эталонный context_sha256 — SHA-256 канонического JSON массива document_id, text_sha256, start, end. Он фиксирует выбор, порядок документов, SHA исходного текста и абсолютные границы окон. Отдельно проверены фрагменты по текстам ревизий PG, membership, UUID, хеши, срезы чанков и лимит E5. У готовой строки с префиксами свой text_sha256 в snapshot. Архив V7 не даёт отдельного эталона этого второго хеша.
+- В таблице приведены фактические хеши. Две последние колонки разделяют совпадение контекста с архивным входом и успешный живой маршрут. В каждом профиле x-c200-s126 применены обычные правила. Для Hybrid Graph найдено семь документов, что соответствует эталону. Число evidence может быть больше числа окон при пересечении чанков.
+
+| ID | Профиль | Документы | E5 | Evidence | context_sha256 | EN | H4 |
+|---|---|---:|---:|---:|---|---|---|
+| x-c200-s10 | hybrid | 20 | 6454 | 20 | `66d6dc1f9c1f6d4c688445594e8d80481635d595c52e9f134ed4cfd7999b8996` | PASS | PASS |
+| x-c200-s10 | hybrid_graph | 20 | 6897 | 24 | `d27120ce87f3d9dbcafd6f8e405d08cbd823c7301a552376125499866a47bf6b` | PASS | PASS |
+| x-c200-s101 | hybrid | 20 | 6658 | 20 | `b60050f3ec4bf568d1f0ba75759fba18d279c58fa5854c0edb6d24dfee3f4cde` | PASS | PASS |
+| x-c200-s101 | hybrid_graph | 20 | 6706 | 27 | `8044e26fb63e00e6e63321f81fd6c9df421c142c808c7247f66ac69d96312477` | PASS | PASS |
+| x-c200-s126 | hybrid | 20 | 5806 | 20 | `75b2f439d17bfe222da25048eea762975fd0a5bbf11f5f999fee5c2e927e2f0b` | PASS | PASS |
+| x-c200-s126 | hybrid_graph | 7 | 2411 | 12 | `20f8b007320525b62e9a063ff06523d90496859ee3fd303bb6dcd8b49dab353f` | PASS | PASS |
+| x-c200-ms-catboost-stack-pr | hybrid | 20 | 6951 | 20 | `58032507b68b1083005713e80f252d055f372169dd0e2a996d311556a808a4c2` | PASS | PASS |
+| x-c200-ms-catboost-stack-pr | hybrid_graph | 20 | 7170 | 24 | `8972c0d038300d17cfb939d772644f3a02061bbb7c920d5e1822b74d5978f0e5` | PASS | PASS |
+| x-c200-ms-lang-fractures | hybrid | 20 | 7031 | 20 | `8da1af45b4c14ad3ba6f4a18ad398848d2fdeb6223e0233ae327917ec351f533` | PASS | PASS |
+| x-c200-ms-lang-fractures | hybrid_graph | 20 | 7254 | 22 | `d07f1733eb520ecdc491e86a1ce57bdc44445b3e81ffefb36b7f8555018ff5c4` | PASS | PASS |
+| x-c200-ms-linked-crosscountry-explainer | hybrid | 20 | 7013 | 20 | `64b5243037d9eab505049e2a24af4b1b21ca1274102d0294dc252b35e9b0fa1f` | PASS | PASS |
+| x-c200-ms-linked-crosscountry-explainer | hybrid_graph | 20 | 7444 | 23 | `b94f9ef9408f50632a979c5497f6f6989c6a8a797a9864117d5d1e7ef73e223a` | PASS | PASS |
+| x-c200-ma-codes-labels | hybrid | 20 | 6192 | 20 | `31bc6e88a0e46216b5c77481833f7df3504966dfe53920f4414c760c65f759ad` | PASS | PASS |
+| x-c200-ma-codes-labels | hybrid_graph | 20 | 7477 | 26 | `815be7fcdf4252f525ac949ca84d93fd578ab72410d191bb43db7ae2d83dc55b` | PASS | PASS |
+| x-c200-ma-lasso-representation | hybrid | 20 | 6928 | 20 | `e50eb6658df481c4b6e1365ba95245df7c3188a3a88eb9ef146c500f796d042d` | PASS | PASS |
+| x-c200-ma-lasso-representation | hybrid_graph | 20 | 7197 | 24 | `1f74b2ac6fc74f1a8596cf50fbace45f7d4f44a580b139d0c1f797f566cb3dd0` | PASS | PASS |
+| x-c200-ma-linked-coded-event-to-language-output | hybrid | 20 | 7126 | 20 | `bad2db84580aaf4d73319fdbcf562192b43425fb99a527bad086d642e2dc0d23` | PASS | PASS |
+| x-c200-ma-linked-coded-event-to-language-output | hybrid_graph | 20 | 7412 | 24 | `bf65265bbf78f2e1503c57736791a6397250be8b98fa0c5fda2dec368ab50fab` | PASS | PASS |
+
+## Использование backend
+
+`await CandidateRetrievalService.search_frozen(engine, question=..., language="ru", profile="hybrid_graph", generation_id=..., owner_id=..., conversation_id=...)` принимает также `profile="hybrid"` и `language="en"`. Явно передаётся экземпляр FrozenSearch для последовательного worker. По умолчанию fallback запрещён. Вызывающая сторона обязана авторизовать владельца чата. Этот внутренний метод не читает историю пользователей. Публичный search и основной analysis_run не менялись.
+
+- Один Storage.reader удерживается до формирования FrozenContext. Методы bind и AnalysisRunService._snapshot возвращают структуру для существующих EvidencePackItem и RunEvidence. Исходные границы — полуоткрытые Unicode offsets. Для нескольких чанков сохраняются части с локальными offsets, без повторного включения пересечения. Полная строка контекста остаётся единой. Путь, фактическое ребро, исходная тройка и window ID связываются с выбранным графовым окном. В старом поле rerank_score сохраняется оценка RRF. Reranker не вызывается.
+- Результаты с персональными данными не читаются из Redis и не записываются туда. При передаче ScopedStageCache строится ключ с владельцем, чатом, generation, версией алгоритма, SHA файла моделей, переводом, вопросом, профилями и состоянием деградации. Переиспользуются модели и неизменяемые индексы. Ошибки источника, generation, ревизии, fingerprint и смещений прерывают запрос. Только явное allow_hybrid разрешает деградацию при недоступности графового канала.
+- Точный pack из comparison/adapters.py (`0743a4d`) использует до 20 документов, одно окно на документ, префикс [ID] и два перевода строки между окнами. Копия E5 tokenizer без truncation и padding, без special tokens. FrozenContext.prompt проверяет всю строку с framing счётчиком вызывающей LLM и при нехватке бюджета возвращает ошибку. Никакая часть доказательства не удаляется для LLM.
+
+## Повторная проверка
+
+Из корня MAIN в PowerShell. Нужны рабочие локальные прокси, модельный реестр, проверенный llama-server.exe и свободный порт 18741. Запускать только один вариант за один smoke. Команды для владельца используют те же настройки, что и /2. При иных именах роли и БД заменить их в DSN. Пароли вводятся скрыто.
+
+```powershell
+$py='.venv-h4/Scripts/python.exe'
+$env:PYTHONPATH='src'
+$env:HF_HUB_OFFLINE='1'
+$pw=[Net.NetworkCredential]::new('',(Read-Host 'MAIN PostgreSQL' -AsSecureString)).Password
+$env:SCV2_DATABASE_URL="postgresql+psycopg://article_app:$([Uri]::EscapeDataString($pw))@127.0.0.1:15432/article_analysis"
+Remove-Variable pw
+$env:SCV2_NEO4J_PASSWORD=[Net.NetworkCredential]::new('',(Read-Host 'MAIN Neo4j' -AsSecureString)).Password
+# Если включена авторизация Qdrant, задать SCV2_QDRANT_API_KEY из локального хранилища.
+try {
+    & $py scripts/frozen_context_parity.py
+    # Для проверки только архива заменить предыдущую строку на
+    # & $py scripts/frozen_context_parity.py --en-only
+    if ($LASTEXITCODE) { throw 'V7 failed' }
+} finally {
+    Remove-Item Env:SCV2_DATABASE_URL,Env:SCV2_NEO4J_PASSWORD
+}
+```
+
+Контрольный запуск состоялся через `runpy.run_path("scripts/frozen_context_parity.py",run_name="__main__")` с каталогом scripts в sys.path и секретами в памяти процесса. Значения не записывались в отчёт. После smoke уточнены правила отказа для неизвестных ошибок, проверка входной generation и ключ кэша. Эти ветви покрыты тестами без повторения 9×2.
+
+```powershell
+ruff check scripts/frozen_context_parity.py src/app/frozen/search.py src/app/frozen/packing.py src/app/services/frozen_context.py src/app/services/retrieval.py tests/unit/test_frozen.py tests/unit/test_frozen_context.py
+mypy --follow-imports=silent --untyped-calls-exclude app.scv2 scripts/frozen_context_parity.py src/app/frozen/search.py src/app/frozen/packing.py src/app/services/frozen_context.py src/app/services/retrieval.py
+& $py -m pytest -o addopts= -q tests/unit/test_frozen.py tests/unit/test_frozen_context.py tests/unit/test_h4.py tests/unit/test_retrieval_plan.py tests/unit/test_evidence_pack.py tests/unit/test_shared_concepts.py --tb=short
+```
+
+Ruff и выборочный mypy PASS. Для mypy исключены вызовы нетипизированных функций SCV2. 50 компонентных тестов PASS. Синтетическая сверка с исходным pack на локальном E5 прошла, включая обрезку ровно до 8192. GLiNER выдал известные предупреждения конфигурации при загрузке, без отказа inference.
+
+**NOT RUN** — независимый EN-only повтор, полный benchmark, сохранение в рабочие таблицы и восстановление пользовательского run, LLM-вызов, публичный E2E, V8/V9, смена generation. Нет блокеров для этого пилота. I-KG, I-CORPUS, I-AIR и релизные проверки остаются открыты. Следующий шаг — изолированная приёмка пользовательского маршрута и исторических источников, отдельное решение о switch. Инкремент и новые generation требуют отдельного этапа.
+
 # INT-RET-001/2 — FROZEN Hybrid и Hybrid Graph
 
 19.12.2026. MAIN `bf30375`, RESEARCH `9ae7ec99149d9c1b49a9a27ad52361895dfed8b2`, COMP-RET-012 и retrieval_profiles_frozen.json. [SPEC](../../specs/INT-RET-001.md), [MAIN_INT_002 §5](../../MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление). Данные — Corpus200 STAGED `d1532826-fa25-5510-9743-df36551097c9`. Публичный маршрут не подключён.

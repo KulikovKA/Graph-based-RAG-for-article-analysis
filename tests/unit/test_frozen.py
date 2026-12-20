@@ -225,7 +225,9 @@ def test_synthetic(engine):
     )
     assert r["rrf"][0]["score"] == 0.25 / 31 + 1 / 31
     db.bad = True
-    assert not service.search("RNA", "en", "hybrid_graph")["channels"]["graph"]
+    with pytest.raises(ValueError, match="evidence"):
+        service.search("RNA", "en", "hybrid_graph", allow_hybrid=True)
+    db.bad = False
     db.empty = True
     empty = service.search("RNA", "en", "hybrid_graph", allow_hybrid=True)
     assert empty["profile"] == "hybrid_graph" and not empty["trace"]["seeds"]
@@ -291,14 +293,14 @@ def test_ner_failure_and_bypass(engine, monkeypatch):
     service, db = engine
 
     def unavailable(text):
-        raise RuntimeError("offline")
+        raise ConnectionError("offline")
 
     monkeypatch.setattr(db, "analyze", unavailable)
     r = service.search("RNA", "en", "hybrid_graph", allow_hybrid=True)
-    assert r["graph_failure"] == "E3:RuntimeError" and r["profile"] == "hybrid"
+    assert r["graph_failure"] == "E3:ConnectionError" and r["profile"] == "hybrid"
     assert service.search("RNA", "en", "hybrid")["status"] == "ok"
     monkeypatch.setattr(search, "translate", lambda *a, **kw: unavailable(""))
-    with pytest.raises(RuntimeError, match="offline"):
+    with pytest.raises(ConnectionError, match="offline"):
         service.search("RNA", "ru", "hybrid_graph", allow_hybrid=True)
     assert not db.active
 
@@ -322,3 +324,35 @@ def test_reverse_fact(engine, monkeypatch):
         and edge["head_key"] == NS + ":b"
         and edge["tail_key"] == NS + ":a"
     )
+
+
+@pytest.mark.parametrize("kind", ["generation", "fingerprint", "revision", "entity", "catalog"])
+def test_integrity_never_falls_back(engine, monkeypatch, kind):
+    service, db = engine
+    original = db.run
+
+    def corrupt(query, **kw):
+        rows = original(query, **kw)
+        if query == bfs._GENERATION_QUERY and kind in ("generation", "fingerprint", "catalog"):
+            rows[0]["catalog_sha256" if kind == "catalog" else kind] = "foreign"
+        if query == search._DOCUMENT_QUERY and kind == "revision":
+            rows[0]["document"]["revision_id"] = "foreign"
+        if query == bfs._V2_NODE_QUERY and kind == "entity":
+            rows[0]["node"]["fingerprint"] = "foreign"
+        return rows
+
+    monkeypatch.setattr(db, "run", corrupt)
+    with pytest.raises(ValueError):
+        service.search("RNA", "en", "hybrid_graph", allow_hybrid=True)
+    assert not db.active
+
+
+def test_invalid_ner_is_not_an_outage(engine, monkeypatch):
+    service, db = engine
+
+    def invalid(_):
+        raise ValueError("span")
+
+    monkeypatch.setattr(db, "analyze", invalid)
+    with pytest.raises(ValueError, match="span"):
+        service.search("RNA", "en", "hybrid_graph", allow_hybrid=True)
