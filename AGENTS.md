@@ -1,41 +1,41 @@
-# Правила Codex для MAIN
+# Codex Rules for MAIN
 
-Репозиторий `KulikovKA/Graph-based-RAG-for-article-analysis`. Общение, новые комментарии и коммиты ведутся на русском языке согласно `task.md`. Существующие публичные имена сохраняются.
+Repository: `KulikovKA/Graph-based-RAG-for-article-analysis`. Communication, new comments, and commits are in Russian, according to `task.md`. Preserve existing public names.
 
-## Роль и границы
+## Role and Boundaries
 
-Работает одна основная модель. Она сама планирует, реализует, тестирует, проверяет изменения и публикует результат. Создание субагентов, делегирование и параллельная агентная работа запрещены. Модель и уровень reasoning выбирает пользователь. Конфигурация проекта не назначает модель.
+One primary model performs planning, implementation, testing, verification, and publication. Creating subagents, delegation, and parallel agent work are prohibited. The user chooses the model and reasoning level. Project configuration does not assign a model.
 
-MAIN содержит приложение и интеграцию проверенных компонентов. Исследовательские эксперименты KG, NER/RE, linking, reranking и агента ведутся в RESEARCH. Knowledge Graph Explorer и Patent Research Assistant используют общую инфраструктуру поиска. Целевой стек включает FastAPI, React/TypeScript, PostgreSQL, Neo4j, Qdrant, Redis, Groq и Airflow. LightRAG сохраняется до отдельной миграции и регрессионной проверки.
+MAIN contains the application and integration of verified components. KG, NER/RE, linking, reranking, and agent research experiments belong in RESEARCH. Knowledge Graph Explorer and Patent Research Assistant use shared retrieval infrastructure. The target stack includes FastAPI, React/TypeScript, PostgreSQL, Neo4j, Qdrant, Redis, Groq, and Airflow. Keep LightRAG until a separate migration and regression check.
 
-Приступая к задаче, прочитайте её активную строку в `TASKS.md`, применимую спецификацию или контракт и нужный фрагмент `docs/FINAL_PROJECT_PLAN.md`. Исторические строки задач не заменяют текущую сводку и gates. Проверяйте статус по коду и результатам. Читайте только документы, файлы и строки, необходимые для конкретной задачи. Общий обход репозитория и всей документации требует обоснованной потребности.
+Before starting a task, read its active entry in `TASKS.md`, the applicable specification or contract, and the relevant part of `docs/FINAL_PROJECT_PLAN.md`. Historical task entries do not replace the current summary and gates. Verify status against code and results. Read only documents, files, and lines needed for the specific task. A broad repository or documentation scan requires a justified need.
 
-## Навигация Graphify-first
+## Graphify-First Navigation
 
-Если существует `graphify-out/graph.json`, начинайте нетривиальную задачу с `graphify query "<вопрос>" --budget 1500`. При необходимости задайте `--depth`, `--context` или `--seed`. Используйте CLI `graphify explain`, `graphify path`, а также `callers`, `callees`, `tests` и `outline`, если эти команды поддерживает установленная версия. Справку проверяйте через `graphify --help`. `graphify-out/graph.json` используется через CLI. Не загружайте `graph.json`, `graph.html` и `GRAPH_REPORT.md` целиком в контекст.
+If `graphify-out/graph.json` exists, start a nontrivial task with `graphify query "<question>" --budget 1500`. If needed, use `--depth`, `--context`, or `--seed`. Use the `graphify explain`, `graphify path`, and `callers`, `callees`, `tests`, and `outline` commands when supported by the installed version. Check help with `graphify --help`. Access `graphify-out/graph.json` through the CLI. Do not load `graph.json`, `graph.html`, or `GRAPH_REPORT.md` in full into context.
 
-Graphify помогает найти кандидатов, а выводы подтверждаются исходным кодом, тестами и контрактами. Если индекса нет, команда не поддерживается или информации мало, используйте точечный `rg` и чтение нужных строк. После задачи, изменившей исходный код, выполните `graphify update .` из корня один раз после проверок. Сообщите о сбое или отсутствии индекса. Полную перестройку, LLM-экстракцию и работу субагентов без разрешения не запускайте. Действующие исключения для секретов, моделей, корпусов, кешей, БД и локальных данных сохраняются.
+Use Graphify to find candidates; verify conclusions against source code, tests, and contracts. If the index is missing, a command is unsupported, or information is insufficient, use targeted `rg` and read the necessary lines. After a task that changes source code, run `graphify update .` once from the repository root after checks. Report failures or a missing index. Do not run a full rebuild, LLM extraction, or subagents without authorization. Preserve active exclusions for secrets, models, corpora, caches, databases, and local data.
 
-## Разработка по спецификации
+## Specification-Driven Development
 
-Для всех областей применяйте SPEC → DESIGN → TASKS/TESTS → IMPLEMENT → VERIFY → REVIEW → PUBLISH. Это порядок принятия решений, без обязательных лишних файлов.
+Apply SPEC → DESIGN → TASKS/TESTS → IMPLEMENT → VERIFY → REVIEW → PUBLISH in every area. This is a decision sequence and does not require unnecessary files.
 
-1. Найдите активную задачу, применимые ADR и контракты. Опишите входы, выходы, версии, отказы, защиту и критерии. При недостатке критериев либо изменении публичного контракта обновите `docs/specs/<TASK-ID>.md` сценариями успеха, пустого результата, ошибки и недоверенного ввода. Эксперимент RESEARCH закрепляет baseline, корпус/splits, метрики, бюджет и условия остановки.
-2. До правки определите файлы, границы модулей, DTO, миграции, совместимость, provenance и откат. Изменение архитектуры согласуйте через спецификацию. Соотнесите каждый критерий с тестом или конкретной проверкой.
-3. Реализуйте утверждённый объём с использованием существующих компонентов. Не запускайте дорогие benchmark без запроса и не пересчитывайте Corpus200.
-4. Отдельно проверьте критерий → код → тест → фактический результат. Выбирайте статические, unit, contract, интеграционные, негативные и security проверки по риску. Для UI проверяйте типы и Playwright, для API схемы и ownership, для KG provenance и offsets, для агента injection и бюджеты, для Airflow checkpoint, идемпотентность и recovery. Fake/mock обозначайте компонентной проверкой.
-5. Прочитайте полный diff, исправьте дефекты и повторите затронутые проверки. Используйте статусы `PASS`, `FAIL`, `BLOCKED`, `NOT RUN` буквально. Gate `I-*` или `G-*` закрывайте только по фактической приёмке. Независимые задачи можно вести при открытом gate. Не усложняйте архитектуру ради production/highload без потребности задачи.
+1. Find the active task, applicable ADRs, and contracts. Define inputs, outputs, versions, failures, safeguards, and criteria. If criteria are insufficient or a public contract changes, update `docs/specs/<TASK-ID>.md` with success, empty-result, failure, and untrusted-input scenarios. A RESEARCH experiment specifies the baseline, corpus/splits, metrics, budget, and stop conditions.
+2. Before editing, identify files, module boundaries, DTOs, migrations, compatibility, provenance, and rollback. Agree on architectural changes through the specification. Map every criterion to a test or a specific verification method.
+3. Implement the approved scope using existing components. Do not run costly benchmarks without a request or recompute Corpus200.
+4. Separately verify criterion → code → test → actual result. Choose static, unit, contract, integration, negative, and security checks according to risk. For UI, check types and Playwright; for APIs, schemas and ownership; for KG, provenance and offsets; for agents, injection and budgets; for Airflow, checkpoints, idempotency, and recovery. Label fake/mock checks as component-level verification.
+5. Read the full diff, fix defects, and repeat affected checks. Use statuses `PASS`, `FAIL`, `BLOCKED`, and `NOT RUN` literally. Close an `I-*` or `G-*` gate only after actual acceptance. Independent tasks may proceed while a gate is open. Do not complicate architecture for production/high-load needs outside the task.
 
-## Безопасность и данные
+## Security and Data
 
-Проверяйте ownership и изоляцию чатов, недоверенные документы и prompt injection, SQL/Cypher allowlists, версии, provenance, цитаты, секреты и передачу данных наружу. Частные идеи не отправляются в Groq до notice, guard и consent. Ссылка не подтверждает истинность отношения, поиск по abstract не доказывает патентную новизну.
+Check ownership and chat isolation, untrusted documents and prompt injection, SQL/Cypher allowlists, versions, provenance, citations, secrets, and external data transfer. Do not send private ideas to Groq before notice, guard, and consent. A link does not confirm a relation's truth; abstract search does not prove patent novelty.
 
-Сохраняйте immutable revisions, snapshots, offsets и graph keys. Не удаляйте volumes, backups, корпуса или legacy при побочной правке. Не коммитьте `.env`, ключи, личные данные, БД, модели, корпуса, кеши, benchmark artifacts и Graphify artifacts. Не логируйте пароли.
+Preserve immutable revisions, snapshots, offsets, and graph keys. Do not delete volumes, backups, corpora, or legacy components as a side effect of another change. Do not commit `.env`, keys, personal data, databases, models, corpora, caches, benchmark artifacts, or Graphify artifacts. Do not log passwords.
 
-## Git, проверки и отчёт
+## Git, Checks, and Reporting
 
-В начале проверьте `git status`, ветку и SHA. Сохраните незакоммиченные изменения пользователя и его исходный рабочий каталог. Для работы в `main` используйте назначенный checkout и не затрагивайте другие worktrees. Перед коммитом проверьте staged diff и перечень файлов. Допустим отдельный осмысленный коммит на русском для принятой единицы работы. `git push` в текущую назначенную ветку разрешён после проверок согласно `task.md`. Не выполняйте force-push, переписывание опубликованной истории или разрушительный reset. После push сверьте SHA удалённой ветки. При ошибке публикации укажите статус «ожидает публикации».
+At the start, check `git status`, branch, and SHA. Preserve the user's uncommitted changes and original working directory. For work on `main`, use the designated checkout and do not touch other worktrees. Before committing, inspect the staged diff and file list. A separate meaningful Russian-language commit is allowed for each accepted unit of work. Pushing to the current designated branch is allowed after checks, according to `task.md`. Do not force-push, rewrite published history, or perform a destructive reset. After pushing, verify the remote branch SHA. If publication fails, report status as “pending publication.”
 
-Выбирайте проверки по изменённым файлам. Для Python подходят `ruff check`, `mypy src` и выборочный `pytest`. Для frontend смотрите доступные npm scripts и запускайте релевантные lint, typecheck, build, unit и Playwright. При изменении Compose запускайте `docker compose config`. Не поднимайте тяжёлый стек без потребности. Команды, которые не выполнялись, в отчёте помечайте `NOT RUN`.
+Choose checks based on changed files. For Python, use `ruff check`, `mypy src`, and selective `pytest` as appropriate. For frontend, inspect available npm scripts and run relevant lint, typecheck, build, unit, and Playwright checks. If Compose changes, run `docker compose config`. Do not start a heavy stack without need. Mark commands that were not run as `NOT RUN` in the report.
 
-Отчёт по нетривиальной задаче содержит ID, ссылку на SPEC/контракт, версии кода и данных, критерии, изменённые файлы, точные выполненные команды, результаты, открытые риски, gates, коммит и удалённый SHA. Для RESEARCH дополнительно укажите pinned commit, конфигурацию, dataset/split, измеренные метрики и воспроизводимый отчёт. Отчёт можно дать таблицей в ответе без создания лишнего файла.
+A report for a nontrivial task includes the ID, SPEC/contract reference, code and data versions, criteria, changed files, exact commands run, results, open risks, gates, commit, and remote SHA. For RESEARCH, also include the pinned commit, configuration, dataset/split, measured metrics, and reproducible report. The report may be a table in the response without creating an extra file.
