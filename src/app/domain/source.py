@@ -74,6 +74,9 @@ class ScientificWork:
     referenced_work_ids: tuple[str, ...]
     cited_by_count: int | None
     field_status: dict[str, FieldStatus] = field(default_factory=dict)
+    license: str | None = None
+    primary_location_is_oa: bool = False
+    work_type: str | None = None
 
 
 @dataclass(frozen=True)

@@ -378,9 +378,13 @@ class Storage:
         db.publish(session, update_id, manifest)
         return update_id
 
-    def resume(self):
+    def resume(self, *, expected_pending=None):
         with db.locked(self.engine) as session:
             state = db.singleton(session)
+            if expected_pending is not None and (
+                state is None or state["pending_id"] != expected_pending
+            ):
+                raise RuntimeError("Pending generation changed")
             if state is None or state["pending_id"] is None:
                 return state["current_id"] if state else None
             if state["current_id"] is None:

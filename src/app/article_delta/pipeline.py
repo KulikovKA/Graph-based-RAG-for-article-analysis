@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from importlib.metadata import version
 from itertools import chain
@@ -49,6 +49,7 @@ class Abstract:
     license: str
     language: str
     topic: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def document(self) -> dict[str, Any]:
         url = urlsplit(self.source_url)
@@ -80,6 +81,7 @@ class Abstract:
                 license=self.license,
                 text_sha256=sha,
                 build=BUILD,
+                openalex=self.metadata,
             ),
         )
         db.normalized(doc, DENSE_RECIPE)
@@ -202,8 +204,10 @@ class ArticleDelta:
     def models(self) -> Models:
         return Models()
 
-    def append(self, articles: list[Abstract]) -> UUID:
+    def append(self, articles: list[Abstract], *, expected_parent: UUID | None = None) -> UUID:
         with self.storage.reader() as (current, session):
+            if expected_parent is not None and current != expected_parent:
+                raise RuntimeError("Родительское поколение изменилось")
             identity = db.singleton(session)["identity"]
             published(session, current)
             if identity["config"] != {
@@ -236,6 +240,6 @@ class ArticleDelta:
 
         return published_id
 
-    def resume(self) -> UUID | None:
-        restored: UUID | None = self.storage.resume()
+    def resume(self, *, expected_pending: UUID | None = None) -> UUID | None:
+        restored: UUID | None = self.storage.resume(expected_pending=expected_pending)
         return restored

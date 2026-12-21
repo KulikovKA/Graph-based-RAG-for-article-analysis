@@ -194,7 +194,7 @@ def test_payload():
 
 
 @pytest.mark.skipif(os.getenv("AIR_DELTA_TEST") != "1", reason="Требуется изолированный стенд")
-def test_append_and_recover(monkeypatch):
+def test_append_and_recover(monkeypatch, tmp_path):
     url = os.environ["SCV2_TEST_DATABASE_URL"]
     assert url.endswith("@127.0.0.1:35432/air_delta_test")
     engine = create_engine(url)
@@ -221,6 +221,32 @@ def test_append_and_recover(monkeypatch):
         assert job.models.calls == 0
         with pytest.raises(ValueError, match="ревизии"):
             job.append([replace(article(1), text="Changed abstract")])
+        import httpx
+
+        from app.article_delta.offline import Scope, execute
+        from app.integrations.openalex import OpenAlexClient
+
+        scope = Scope("", ("W2",), 5, "2026-01-01T00:00:00+00:00", "2026-01-02T00:00:00+00:00")
+        calls = []
+
+        def fetch(request):
+            calls.append(request.url.path)
+            doc = article(2)
+            return httpx.Response(
+                200,
+                json=dict(
+                    id="https://openalex.org/W2",
+                    display_name=doc.title,
+                    language="en",
+                    type="article",
+                    abstract_inverted_index={word: [i] for i, word in enumerate(doc.text.split())},
+                    primary_location=dict(
+                        is_oa=True, license="cc-by", landing_page_url=doc.source_url
+                    ),
+                ),
+            )
+
+        client = OpenAlexClient(httpx.AsyncClient(transport=httpx.MockTransport(fetch)))
         original = vectors.write
 
         def fail(role, points):
@@ -231,7 +257,7 @@ def test_append_and_recover(monkeypatch):
         with monkeypatch.context() as patch:
             patch.setattr(vectors, "write", fail)
             with pytest.raises(RuntimeError, match="interrupted"):
-                job.append([article(2), article(2)])
+                execute(storage, job, client, scope, "fixture-run", tmp_path)
         assert job.models.calls == 1
         from app.scv2 import schema
         from app.storage.models import RevisionIndexAck
@@ -243,7 +269,15 @@ def test_append_and_recover(monkeypatch):
         with pytest.raises(RuntimeError):
             search.search("RNA", "en", "hybrid")
         fresh = Storage(engine, graph, vectors)
-        second = ArticleDelta(fresh).resume()
+        resumed = ArticleDelta(fresh)
+        resumed.models = Models()
+        outcome = execute(fresh, resumed, client, scope, "fixture-run", tmp_path)
+        from uuid import UUID
+
+        second = UUID(outcome["generation"])
+        assert resumed.models.calls == 0 and len(calls) == 1
+        assert execute(fresh, resumed, client, scope, "fixture-run", tmp_path) == outcome
+        assert len(calls) == 1
         assert second != first and job.append([article(2)]) == second and job.models.calls == 1
         after = search.search("RNA", "en", "hybrid_graph")
         assert (

@@ -1,3 +1,79 @@
+# APP-AIR-001/2 — продуктовый DAG и OpenAlex
+
+20.12.2026. MAIN base `cce0ae1cf5ba417cb583e0e0139dd2924b6c7ca0`. **IMPLEMENTED / TESTED** на fixtures. [SPEC](../../specs/APP-AIR-001.md). I-AIR открыт.
+
+`public_corpus_increment.increment` при PUBLIC_SCV2_ENABLED=1 вызывает MAIN `app.article_delta.offline` в отдельном Python-процессе. Оператор задаёт запрос или список canonical ID. Discovery использует OpenAlexClient, предел 5 статей, до 3 страниц по 25 либо 5 запросов по ID. Изменённые ревизии, дубли и недопустимые источники подсчитываются отдельно. Явная лицензия primary_location и английский article обязательны. Даты, авторы, topics, DOI, landing page, состояние OA и license basis сохраняются в source_reference. Разрешение на использование конкретной аннотации подтверждает владелец.
+
+До inference выбранный пакет и parent зафиксированы в JSON с digest и атомарной заменой файла в product_progress. Повтор того же run ID использует сохранённый пакет, успешный результат сохраняется. Если сбой произошёл до фиксации discovery, bounded discovery повторяется. Pending проверяется по parent и ID/SHA-256 новых документов и восстанавливается под writer lock. Чужой pending блокирует запуск. Сбои до публикации допускают повтор того же Airflow run с исходными настройками. Если выбран лимит, счётчик truncated сообщает о неполном покрытии источника. Установленный лимит сознательно ограничивает плановый интервал. Продолжение discovery за границей пакета и гарантированное полнообъёмное покрытие источника относятся к отдельному расширению. Логи и XCom содержат только безопасные коды, счётчики и UUID. Режим opt-in отделён от прежних Ports.
+
+## Фактические проверки
+
+| Проверка | Результат |
+| --- | --- |
+| OpenAlex HTTP MockTransport, canonical ID, язык, лицензия, metadata, дубли, лимит и пустой ответ | PASS |
+| Durable checkpoint, ошибка digest, недопустимый scope | PASS |
+| Изолированные PG 17.11, Neo4j 2026.08.1, Qdrant 1.19.1 | PASS, 2 теста. OpenAlex fixture через реальный адаптер, подставные ML-модели. 3 verified поколения с 1, 2 и 3 документами |
+| Отказ записи entity points → повтор того же run | PASS, один HTTP-вызов для выбранной статьи, 0 вызовов моделей при resume, повтор результата без повторной обработки |
+| Междокументные концепты, оба профиля retrieval, snapshot и прежние FP64 bytes | PASS, 3 документа, 6 сущностей, 2 концепта, 6 членств, 3 факта, Qdrant 3/6, 12 ACK суммарно, 0 patches |
+| Docker scheduler build, pip check, импорт MAIN recipe | PASS. Airflow 2.11.0, отдельный venv, read-only MAIN src/config и общий registry |
+| DagBag и маршрутизация вызова | PASS, 1 тест в Airflow image с подставным subprocess, фиксированный безопасный код ошибки |
+| Compose config --quiet, Ruff и Graphify | PASS |
+| Регрессионный набор unit/contract | PASS, 74 теста |
+
+Первый запуск на чистом fixture стенде до готовности Bolt получил ServiceUnavailable. Повтор после Started прошёл. В первой проверке DagBag отсутствовал domain mount в тестовой команде. С mount из действующего Compose проверка прошла. Временные DB-контейнеры остановлены. Реальные модели проверены на /1. Полноценный live Airflow run с настоящими source API и ML в одной операции остаётся NOT RUN.
+
+Команды из корня MAIN в PowerShell:
+
+```powershell
+$py='.venv-air/Scripts/python.exe'
+$env:PYTHONPATH='src'
+& $py -m pytest -o addopts= -q tests/unit/test_product_increment.py tests/unit/test_article_delta.py tests/unit/test_airflow_increment.py tests/unit/test_airflow_sources.py tests/unit/test_frozen.py tests/unit/test_frozen_context.py tests/unit/test_scv2_storage.py tests/integration/test_openalex.py --tb=short
+docker build -f docker/tracking/Dockerfile.airflow-product -t article-tracking-airflow-product:2.11.0 .
+docker run --rm --network none --entrypoint /opt/article-venv/bin/python article-tracking-airflow-product:2.11.0 -m pip check
+docker run --rm --network none -v "${PWD}/airflow:/fixture/airflow:ro" -v "${PWD}/src/app/domain:/opt/project/src/app/domain:ro" -e PYTHONPATH=/opt/project/src -v "${PWD}/tests/unit/test_product_dag.py:/fixture/tests/unit/test_product_dag.py:ro" --entrypoint python article-tracking-airflow-product:2.11.0 /fixture/tests/unit/test_product_dag.py
+```
+
+Команды запуска отдельных DB fixtures и теста test_article_delta.py приведены в секции /1 ниже. Для /2 этот тест расширен реальным OpenAlex adapter и повтором offline.execute.
+
+## Контролируемый пилот владельцем
+
+Выполнять только после отдельного решения о записи, при работающих MAIN PG/Neo4j-main/Qdrant и tracking DB, на паузе DAG, без других writers. Сделать и проверить backup текущей staging generation по эксплуатационному контракту. Использовать текущие защищённые .env/.env.secrets, фактические credentials существующих volumes. Ввести ровно пять заранее проверенных новых OpenAlex ID. Заменить значения в примере, которые вводятся приглашением. Пакет может быть меньше пяти при дублях, отсутствии аннотации или лицензии. Для приёмки нужны пять фактически новых разрешённых статей и подтверждённая generation.
+
+```powershell
+# Из checkout MAIN, секреты находятся в первоначальном рабочем каталоге.
+$base = (Resolve-Path '../Graph-based RAG for article analysis').Path
+$env:SCV2_SHARED_MODELS = "$HOME/models/graph-rag-shared"
+$env:SCV2_E5_MODELS = (Get-Content "$env:SCV2_SHARED_MODELS/registry.json" -Raw | ConvertFrom-Json).e5.directory
+$env:SCV2_NEO4J_PASSWORD = [Net.NetworkCredential]::new('',(Read-Host 'MAIN Neo4j password' -AsSecureString)).Password
+$env:PUBLIC_SCV2_IDS = Read-Host 'Пять новых canonical W-ID через пробел'
+$ids = @($env:PUBLIC_SCV2_IDS -split '\s+' | Where-Object {$_})
+if ($ids.Count -ne 5 -or @($ids | Sort-Object -Unique).Count -ne 5 -or @($ids | Where-Object {$_ -cnotmatch '^W[0-9]+$'}).Count) { throw 'Ожидаются пять различных W-ID' }
+$env:PUBLIC_SCV2_IDS = $ids -join ' '
+$env:PUBLIC_SCV2_QUERY = ''
+$env:PUBLIC_SCV2_MAX_ARTICLES = '5'
+$env:PUBLIC_SCV2_ENABLED = '1'
+$compose = @('compose','--env-file',"$base/.env",'--env-file',"$base/.env.secrets",'-f','compose.tracking.yaml','-f','compose.product-increment.yaml','--profile','airflow')
+docker @compose config --quiet
+if ($LASTEXITCODE) { throw 'Compose config failed' }
+docker @compose build airflow-scheduler
+if ($LASTEXITCODE) { throw 'Build failed' }
+# Сохранить это значение и использовать то же при повторе.
+$PilotDate = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+$PilotDate
+docker @compose run --rm --no-deps airflow-scheduler airflow dags test public_corpus_increment $PilotDate
+# При сбое повторить эту же команду с тем же PilotDate, ID и настройками.
+```
+
+One-off DAG test запускает тот же callable при остановленном расписании. Проверить статус Airflow, UUID результата, счётчики discovered/duplicates/ineligible/changed/revisions. Сверить published manifest, ACK и фактическую доступность пяти новых ID через оба профиля. Проверить исходные PG fingerprint и exact bytes, scope и rollback на отдельном стенде. Для read-only проверки после успешного запуска использовать прежнюю настройку SCV2_DATABASE_URL через Windows proxy 15432 и пароль MAIN Neo4j (см. [SCV2-STORAGE-001](../SCV2-STORAGE-001/README.md)). Команда:
+
+```powershell
+.venv-h4/Scripts/python.exe scripts/scv2_storage.py verification
+```
+
+В том же окружении проверить запросы по выбранным статьям через `FrozenSearch(storage, CPU(), docker=False)` с `initial_only=False` и явным выбором hybrid/hybrid_graph. Сохранять product_progress до завершения приёмки. Не применять down -v. После окончания удалить из текущего окружения PUBLIC_SCV2_ENABLED, PUBLIC_SCV2_IDS и SCV2_NEO4J_PASSWORD. Если возник foreign_pending, установить принадлежность обновления и восстановить только соответствующий run.
+
+**NOT RUN** — пилот на рабочей базе, повтор V7, actual product scheduler lifecycle, I-AIR, I-CORPUS, I-KG и release gates. Ограничения — допуск лицензии конкретного abstract владельцем, ограниченное покрытие discovery, необходимость готовых сервисов и моделей. Публичный runtime сохраняет прежнюю конфигурацию. Реальные benchmark не запускались.
+
 # APP-AIR-001/1 — добавление английских аннотаций
 
 20.12.2026. **IMPLEMENTED / TESTED**. MAIN base `0f3ba7c`, RESEARCH `9ae7ec99149d9c1b49a9a27ad52361895dfed8b2`, [SPEC](../../specs/APP-AIR-001.md), [MAIN_INT_002 §5](../../MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление), [SCV2-STORAGE-001](../SCV2-STORAGE-001/README.md). Стенд владельца не использовался. Субагенты не привлекались.
