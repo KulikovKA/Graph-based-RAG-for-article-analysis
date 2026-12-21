@@ -14,14 +14,14 @@
 | RES-EVAL-001 | RESEARCH | P1 | — | в работе (retrieval опубликован, расширенная оценка открыта) |
 | RES-KG-001 | RESEARCH | P0 | — | допуск KG/retrieval выполнен |
 | RES-AGENT-001 | RESEARCH | P1 | — | ожидает (дополнительная стратегия) |
-| INT-KG-001 | INTEGRATION | P0 | — | граф VERIFIED / STAGED, restore Corpus200 и add-only Corpus205 PASS; partial fail открыт |
-| CORPUS-001 | INTEGRATION | P0 | INT-KG-001 | PG/Qdrant/FP64 VERIFIED / STAGED, restore Corpus200 и add-only Corpus205 PASS; I-CORPUS открыт |
+| INT-KG-001 | INTEGRATION | P0 | — | граф VERIFIED / STAGED, restore Corpus200, add-only Corpus205 и partial replay PASS; I-CORPUS открыт |
+| CORPUS-001 | INTEGRATION | P0 | INT-KG-001 | PG/Qdrant/FP64 VERIFIED / STAGED, restore Corpus200, add-only Corpus205 и partial replay PASS; I-CORPUS открыт |
 | INT-RET-001 | INTEGRATION | P0 | CORPUS-001 | /1–3 IMPLEMENTED / TESTED. V7 pilot 9/9 A2, 18/18 контекстов. I-KG открыт |
 | INT-GROQ-001 | INTEGRATION | P0 | — | в работе |
 | INT-LR-001 | INTEGRATION | P1 | INT-RET-001, TEST-001 (MVP) | ожидает retirement после G-MVP и backup |
 | APP-CHAT-001 | APPLICATION | P0 | — | выполнено |
 | APP-GUARD-001 | APPLICATION | P0 | — | в работе |
-| APP-AIR-001 | APPLICATION | P0 | INT-RET-001 | /1–2 IMPLEMENTED / TESTED. Реальный pilot Corpus205 и два повтора PASS; I-AIR открыт |
+| APP-AIR-001 | APPLICATION | P0 | INT-RET-001 | /1–2 IMPLEMENTED / TESTED. Реальный pilot Corpus205, два повтора и partial replay PASS; I-AIR открыт |
 | APP-MEM-001 | APPLICATION | P0 | — | в работе |
 | APP-AGENT-001 | APPLICATION | P0 | — | ожидает |
 | APP-GRAPH-001 | APPLICATION | P0 | — | в работе |
@@ -37,9 +37,9 @@
 
 **SCV2-STORAGE-001 — COMPLETE / VERIFIED / STAGED.** [SPEC](docs/specs/SCV2-STORAGE-001.md) · [Результаты Corpus200](docs/validation/SCV2-STORAGE-001/README.md). Runtime сохраняет прежний маршрут.
 
-1. INT-KG-001 / CORPUS-001 — [restore текущего staged Corpus200 PASS](docs/validation/APP-AIR-001/README.md#corpus200--corpus205--preflight-и-восстановление-21122026). Add-only и два повтора Corpus205 PASS. Оставшиеся проверки partial failure и V1–V6 для I-CORPUS открыты.
+1. INT-KG-001 / CORPUS-001 — [restore текущего staged Corpus200 PASS](docs/validation/APP-AIR-001/README.md#corpus200--corpus205--preflight-и-восстановление-21122026). Add-only и два повтора Corpus205 PASS. [Partial failure и replay PASS](docs/validation/APP-AIR-001/README.md#corpus205--восстановление-после-частичной-записи-21122026). Остальные проверки V1–V6 для I-CORPUS открыты.
 2. INT-RET-001/3 — [пилот V7](docs/validation/INT-RET-001/README.md) PASS на staged Corpus200. Далее проверить пользовательские сценарии, исторические источники и rollback на отдельном стенде до решения о switch. I-KG открыт.
-3. APP-AIR-001/2 — [реальный add-only pilot Corpus205 PASS](docs/validation/APP-AIR-001/README.md#corpus205--реальный-add-only-pilot-21122026) на пяти согласованных статьях и изолированном стенде, включая оба повтора. Приёмка I-AIR остаётся открытой. Проверить оба режима, изоляцию, provenance, Groq после I-SEC и rollback перед отдельным switch. Вывод legacy после G-MVP.
+3. APP-AIR-001/2 — [реальный add-only pilot Corpus205 PASS](docs/validation/APP-AIR-001/README.md#corpus205--реальный-add-only-pilot-21122026) на пяти согласованных статьях и изолированном стенде, включая оба повтора и [реальный partial replay](docs/validation/APP-AIR-001/README.md#corpus205--восстановление-после-частичной-записи-21122026) без повторного inference. Приёмка I-AIR остаётся открытой. Проверить оба режима, изоляцию, provenance, Groq после I-SEC и rollback перед отдельным switch. Вывод legacy после G-MVP.
 
 | Этап | Последовательность P0 | Выход |
 | --- | --- | --- |
@@ -203,7 +203,7 @@ G-TEST, G-EXTERNAL и G-FINAL задают приёмку, пока подгот
 
 ### APP-AIR-001 — Инкрементальный Airflow ingestion
 
-- **/1 IMPLEMENTED / TESTED** — [SPEC](docs/specs/APP-AIR-001.md), [отчёт](docs/validation/APP-AIR-001/README.md). Локальный E3 → RelEx Base → document ER → E5 PyTorch → DB-native SCV2. Реальные модели проверены на одной вымышленной статье. В отдельном стенде с подставным inference проверены 3 поколения, междокументные концепты, reader, инвалидация индексов, частичный сбой и resume. Corpus200 не изменялся. /2 IMPLEMENTED / TESTED — OpenAlex adapter, durable checkpoint, opt-in scheduler, сбой Qdrant и восстановление на fixtures. Реальный pilot, V8/V9 и I-AIR остаются открыты.
+- **/1 IMPLEMENTED / TESTED** — [SPEC](docs/specs/APP-AIR-001.md), [отчёт](docs/validation/APP-AIR-001/README.md). Локальный E3 → RelEx Base → document ER → E5 PyTorch → DB-native SCV2. Реальные модели проверены на одной вымышленной статье. В отдельном стенде с подставным inference проверены 3 поколения, междокументные концепты, reader, инвалидация индексов, частичный сбой и resume. Corpus200 не изменялся. /2 IMPLEMENTED / TESTED — OpenAlex adapter, durable checkpoint, opt-in scheduler, сбой Qdrant и восстановление на fixtures. Реальный add-only pilot, повтор и partial replay PASS на изолированном Corpus205. V8/V9 и I-AIR остаются открыты.
 
 - **Цель.** После migration и I-KG переносить E3/RelEx/ER/E5/SCV2 ядра для новых документов, не пересчитывать initial Corpus200. /1 восстановление exact catalog/centroids/lineage и алгоритмы инкремента. /2 existing product Airflow source adapters, bounded update/outbox, complete generation и rollback. RESEARCH DAG сохраняют source endpoints.
 - **Файлы.** `airflow/dags/`, `compose.yaml`, `src/app/workers/ingest.py`, product domain kernels, adapters/outbox и tests. В runtime нет research runners/mounts.

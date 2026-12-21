@@ -281,3 +281,52 @@ PASS — 5/5 в top-10 для каждого профиля на каждом з
 **Оставшиеся gates.** I-CORPUS, I-KG, I-AIR и release gates открыты до остальных критериев приёмки. Live partial failure между ACK, исторические пользовательские сценарии и rollback при отказе в этом прогоне NOT RUN; EPO/fulltext остаётся расширением. Публичный runtime switch не выполнялся. Следующий шаг — оставшиеся проверки интеграционных gates на изолированном стенде.
 
 **Контроль рабочей базы после пилота — PASS.** Повторное read-only выполнение `published()`, сверки хешей шести таблиц, публичного IndexCatalog и `Storage.verify()` подтвердило исходную generation, graph digest, 200 документов, 271 chunk и 8425 entity vectors. Все три рабочих контейнера healthy. Свидетельство `production-after-pilot.json` и лог сохранены локально. Recovery-контейнеры остановлены после приёмки, их volumes с Corpus205 и checkpoint сохранены. Сравнение трёх JSON-отчётов подтвердило идентичность manifest и полных top-10 списков обоих профилей.
+
+## Corpus205 — восстановление после частичной записи (21.12.2026)
+
+**PASS — реальный add-only partial failure и replay.** Задачи APP-AIR-001/2, INT-KG-001/V6 и CORPUS-001. Контракты [APP-AIR-001](../../specs/APP-AIR-001.md), [SCV2-STORAGE-001](../../specs/SCV2-STORAGE-001.md), [MAIN-INT-002](../../MAIN_INT_002.md). MAIN `ef4dc2435f406cee768e912ae05f318404415608`, продуктовый код `b6f475a02d49cf88d8f275315ed9d41d76dcf4e8`, RESEARCH `9ae7ec99149d9c1b49a9a27ad52361895dfed8b2`. PostgreSQL 17.11, Neo4j 2026.08.1-community, Qdrant 1.19.1, Airflow 2.11.0. Субагенты не привлекались. Проверка проведена на тех же пяти согласованных OpenAlex ID из таблицы выше.
+
+### Изоляция и сценарий
+
+Повторно использован backup `backup-20261221-143845`; все SHA-256 архивов совпали. Вариант существующего `restore.py` использовал отдельные volumes и сеть с префиксом `pilot205-recovery-partial-20261221-143845-`, loopback-порты 45432, 47687, 46333 и отдельный Airflow metadata/progress volume. Восстановление исходного Corpus200, manifest, точных хешей шести таблиц, graph digest и Qdrant readback — PASS. Новые архивы не создавались. Предыдущий Corpus205 сохранён в первоначальных volumes; для прямой сверки FP64 кратковременно запущена только его PG-копия с SELECT-запросами. Рабочие контейнеры, данные и публичный runtime не изменялись.
+
+В первом запуске использован read-only bind mount тестовой копии `vectors.py`: в `VectorStore.write("entities", ...)` записывается локальный marker и выбрасывается исключение до первой записи entity points. До этого штатный `Storage._finish_delta()` записал Neo4j и chunk points Qdrant. На повторе mount заменён тестовой копией `pipeline.py`, в которой `ArticleDelta.models` безусловно выбрасывает ошибку при обращении. Производственные модули в Git не изменялись. Обе ACK записываются только в транзакции `db.publish()` после readback обеих проекций.
+
+| Критерий | Метод и результат |
+| --- | --- |
+| Реальный частичный сбой | PASS. `public_corpus_increment`, run `manual__2026-12-21T19:44:49+00:00`, task 20:13:03–20:17:11 UTC, DagRun failed, exit 1, безопасный код `offline_increment_failed`. Marker подтверждает достижение выбранной точки сбоя. |
+| Durable состояние | PASS. current `d1532826-fa25-5510-9743-df36551097c9`, pending `0a66e61c-199d-5b82-acc6-e542cd72316a`, ledger pending, 10 462 graph patches, 205 PG documents, 205 graph documents, 280 Qdrant chunks и 8425 entities. Graph digest уже совпадает с целевым manifest. Новое IndexGeneration отсутствует, 0 ACK для pending. |
+| Блокировка чтения | PASS. Независимый процесс получил `RuntimeError("SCV2 generation unavailable")` из `Storage.reader()`. Во время pending чтение SCV2 закрыто целиком. |
+| Replay того же Airflow run | PASS. Тот же run ID и интервал, те же progress/metadata volumes; после удаления fault mount и установки запрета моделей task 20:18:06–20:19:06 UTC, DagRun success, exit 0. `recover()` восстанавливает pending через `ArticleDelta.resume()` и durable ledger; затем 5 сохранённых статей отфильтрованы из append по уже известным хешам. XCom 5 pages, 5 discovered, 5 revisions (исходный пакет), 0 duplicates/changed/ineligible/truncated. Успех при запрете моделей подтверждает отсутствие повторного inference. |
+| Exact readback | PASS. `published()`, `Storage.verify()`, полный manifest, parent, точные ID и SHA-256 всех 205 документов, старые строки шести таблиц, публичный IndexCatalog, Qdrant Float32 payload/vector readback из PG, 216 междокументных концептов совпали с ранее проверенным Corpus205. |
+| ACK, дубли и pending | PASS. 205 ACK domain_graph + 205 ACK qdrant для staged generation, exact membership, 205 документов, 280 chunks, 8686 entities, 1046 concepts, 9937 nodes, 37048 relations. `pending_id IS NULL`, 0 pending ledger rows, 0 graph patches. |
+
+Полный manifest идентичен `post-first.json` прежнего Corpus205. Дигесты совпали:
+
+- graph `e6283e95f3178eb01312ab5f0e2050bf69fd7520596ff985efc22ce995cabbec`
+- corpus `4dcf211d666d110fe1fa42ce7cea2121e039fc132a449c1cf3196f1baecda789`
+- math `5f37c4591ad894079781b10319c1ffe8fb4022a1007a44447e2e0ae125b5cf1e`
+- request `27480e9bc0671af9f597cbc59d1575d297053cff9ed46ca7807c5455320cfce7`
+
+Прямое сравнение обоих Corpus205 по SHA-256 конкатенации отсортированных ID, нулевого разделителя и исходного бинарного FP64-вектора:
+
+| Таблица | Строки | SHA-256 обеих копий |
+| --- | ---: | --- |
+| scv2_chunks | 280 | `8b699e84e1f1791191ce02528ccb81c446824fcb54084c0ec606111402f029c9` |
+| scv2_entity_state | 8686 | `8d935ad0d8210ec45ffa33f2ef0f7176f813ea50b81ce7e362657f029835ec2f` |
+
+### Воспроизводимость
+
+Существующие локальные скрипты restore/launch/verify адаптированы к отдельной копии и fault mount; исходные скрипты сохранены. Фактически выполненные команды из MAIN:
+
+```powershell
+$env:PYTHONPATH='src'
+.venv-h4/Scripts/python.exe -u data/scv2/pilot205/restore_partial.py
+.venv-h4/Scripts/python.exe -u data/scv2/pilot205/run_partial.py
+```
+
+Первый runner записал RESTORE PASS и остановил отдельные сервисы; оболочка при перенаправлении tqdm stderr вернула 1. Второй runner завершился 0 и последовательно выполнил `launch_partial.py first`, `check_partial.py pending`, `launch_partial.py repeat`, `verify_partial.py recovered`, `check_partial.py embeddings` (все через тот же Python с `-u`). Проверка pending выполнялась до replay отдельным процессом. Внутренний Airflow entrypoint: `airflow db migrate && airflow dags test public_corpus_increment 2026-12-21T19:44:49+00:00 -S /opt/airflow/dags/public_corpus_increment.py`.
+
+Локальные свидетельства в `data/scv2/pilot205/partial/`: `restore-verification.json`, `restore.log`, `launch-first.log`, `first-exit.txt`, `fault-marker.txt`, `pending.json`, `check-pending.log`, `launch-repeat.log`, `post-recovered.json`, `verify-recovered.log`, `embeddings.json`, `check-embeddings.log`. Тестовые mounts `vectors_fault.py` SHA-256 `9c177523e526c8decac3913921c4c4a62518558526af1f034fc07a0c1d6990c0` и `pipeline_guard.py` SHA-256 `798675bc518bf00914f1956d773d43bf99a4a0b0c4a207afdb78e82f4c3b6de7`. Данные, архивы, локальные скрипты и логи остаются вне Git.
+
+**Открытые gates.** Реальный сбой до публикации обеих ACK и восстановление add-only подтверждены. Отдельные точки сбоя после каждого ACK и после commit с потерей ответа, изменённые ревизии, empty delta по пустому источнику, историческое чтение и rollback в пользовательском runtime, source/provenance и полные V1–V9 остаются открыты в применимом объёме. I-CORPUS, I-KG, I-AIR, I-SEC и G-MVP/G-TEST остаются открыты. EPO/fulltext — расширение. Retrieval на восстановленном Corpus205 в данном прогоне, полные тестовые наборы и benchmark — NOT RUN. Следующий независимый шаг — проверка исторических источников и rollback на отдельном стенде с использованием уже проверенных поколений.
