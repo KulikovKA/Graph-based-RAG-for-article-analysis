@@ -16,6 +16,10 @@ If `graphify-out/graph.json` exists, start a nontrivial task with `graphify quer
 
 Use Graphify to find candidates; verify conclusions against source code, tests, and contracts. If the index is missing, a command is unsupported, or information is insufficient, use targeted `rg` and read the necessary lines. After a task that changes source code, run `graphify update .` once from the repository root after checks. Report failures or a missing index. Do not run a full rebuild, LLM extraction, or subagents without authorization. Preserve active exclusions for secrets, models, corpora, caches, databases, and local data.
 
+## Graphify-First Navigation
+
+If `graphify-out/graph.json` exists in the current worktree, begin nontrivial code research with a focused `graphify query` using an adaptive budget: `--budget 1500` for narrow lookups, `--budget 3000` by default, `--budget 5000` for cross-module tasks, and up to `--budget 8000` for architecture audits. Increase traversal depth only when necessary. Use `graphify explain`, `graphify path`, `callers`, `callees`, `tests`, and `outline` when supported; check `graphify --help`. Show the exact query command and briefly explain its purpose and result. Use targeted `rg` or source reads only when the index is missing, a command is unsupported, or Graphify lacks the needed detail; state the reason. Do not load graph artifacts in full, run a full rebuild, or run LLM extraction without authorization.
+
 ## Specification-Driven Development
 
 Apply SPEC → DESIGN → TASKS/TESTS → IMPLEMENT → VERIFY → REVIEW → PUBLISH in every area. This is a decision sequence and does not require unnecessary files.
@@ -39,3 +43,5 @@ At the start, check `git status`, branch, and SHA. Preserve the user's uncommitt
 Choose checks based on changed files. For Python, use `ruff check`, `mypy src`, and selective `pytest` as appropriate. For frontend, inspect available npm scripts and run relevant lint, typecheck, build, unit, and Playwright checks. If Compose changes, run `docker compose config`. Do not start a heavy stack without need. Mark commands that were not run as `NOT RUN` in the report.
 
 A report for a nontrivial task includes the ID, SPEC/contract reference, code and data versions, criteria, changed files, exact commands run, results, open risks, gates, commit, and remote SHA. For RESEARCH, also include the pinned commit, configuration, dataset/split, measured metrics, and reproducible report. The report may be a table in the response without creating an extra file.
+
+Adaptive query budgets: use `--budget 1500` for narrow lookups, `--budget 3000` by default, `--budget 5000` for cross-module tasks, and up to `--budget 8000` for architecture audits. Increase traversal depth only when necessary. Avoid redundant queries and full graph reads. Show the exact Graphify command and briefly explain its purpose and result.
