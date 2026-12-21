@@ -208,3 +208,76 @@ $env:PYTHONPATH='src'
 Указанные backup/restore команды создавали новый комплект копий и volumes, повторять их для уже проверенного комплекта избыточно. Дополнительный read-only exact-ID discovery и контроль исходных хешей выполнены через Python API существующих адаптеров. Контроль моделей и импорта DAG выполнялся в существующем `article-tracking-airflow-product:2.11.0` с read-only mounts MAIN и registry.
 
 После разрешения владельца использовать подготовленный локальный `launch_after_approval.py first` с существующим DAG, recovery network и отдельными volumes метаданных и progress. `verify_205.py first` проверяет 205 документов, точное сохранение исходных строк и FP64, оба ACK, новый parent UUID, отсутствие незавершённых patches, междокументные Shared Concepts, readback трёх БД, оба retrieval профиля без fallback и попадание выбранной статьи в top-10 по её заголовку. Повтор того же run и отдельный новый run с теми же ID проверяются режимами `repeat` и `new_run` с сопоставлением manifest, счётчиков и хешей. Все эти проверки Corpus205 имеют статус NOT RUN. Live partial failure/recovery, EPO, I-KG, I-CORPUS, I-AIR и релизные gates остаются открытыми.
+
+## Corpus205 — реальный add-only pilot (21.12.2026)
+
+**PASS — все три согласованных запуска и независимые проверки.** Разрешение владельца распространялось на пять указанных выше OpenAlex ID исключительно на recovery-стенде. MAIN `301ac8fa03d63ba700290a1f1c9a44e9f12f2508`, продуктовый код `b6f475a02d49cf88d8f275315ed9d41d76dcf4e8`, source RESEARCH `9ae7ec99149d9c1b49a9a27ad52361895dfed8b2`. Использованы существующие модели, `public_corpus_increment`, PostgreSQL 17.11, Neo4j 2026.08.1-community, Qdrant 1.19.1, Airflow 2.11.0. Субагенты не привлекались. Backup/restore из preflight использован повторно без создания новой копии и без повторного восстановления.
+
+### Запуски и идемпотентность
+
+| Запуск (UTC) | Discovery / duplicates / revisions в XCom | Фактический результат |
+| --- | --- | --- |
+| `manual__2026-12-21T19:44:49+00:00`, первый | 5 / 0 / 5 | PASS, 5 новых документов (DAG task 19:45:09–19:50:03) |
+| тот же run ID, повтор | 5 / 0 / 5 (сохранённый результат checkpoint) | PASS, 0 дополнительных документов, прежняя generation |
+| `manual__2026-12-21T19:44:50+00:00`, новый run | 5 / 5 / 0 | PASS, 0 новых документов, прежняя generation |
+
+Все три DAG run завершились `success`. Во всех результатах `changed=0`, `ineligible=0`, `truncated=0`. При повторе исходного run счётчик `revisions=5` воспроизводит результат первой операции, фактическое состояние после него идентично первому. Новый run выполнил discovery и отфильтровал все пять дубликатов. В `verify_205.py` после каждого запуска независимо сверены полный manifest, parent, обе ACK, исходные хеши строк, точный набор canonical ID и SHA-256 текстов, отсутствие graph patches, публичный IndexCatalog, `Storage.verify()` и retrieval без fallback.
+
+### Изменения поколения
+
+Parent `d1532826-fa25-5510-9743-df36551097c9` → staged `0a66e61c-199d-5b82-acc6-e542cd72316a`.
+
+| Показатель | Corpus200 | Corpus205 | Δ |
+| --- | ---: | ---: | ---: |
+| RELEXDocument | 200 | 205 | +5 |
+| RELEXEntity | 8425 | 8686 | +261 |
+| RELEXConcept | 988 | 1046 | +58 |
+| Узлы всего | 9613 | 9937 | +324 |
+| RELEX_MENTIONS | 8425 | 8686 | +261 |
+| RELEX_REL | 13506 | 14088 | +582 |
+| HAS_SHARED_CONCEPT | 12914 | 14274 | +1360 |
+| Рёбра всего | 34845 | 37048 | +2203 |
+| Qdrant chunks | 271 | 280 | +9 |
+| Qdrant entities | 8425 | 8686 | +261 |
+
+216 Shared Concepts содержат участников из старых и новых документов. Сохранены исходные строки всех шести проверяемых таблиц, включая FP64 chunk/entity embeddings. Qdrant проверен точным чтением векторов и payload относительно PG; граф и математическое состояние совпали с manifest. Все значения таблицы остались одинаковыми после обоих повторов.
+
+Дигесты Corpus205 во всех трёх проверках:
+
+- graph `e6283e95f3178eb01312ab5f0e2050bf69fd7520596ff985efc22ce995cabbec`
+- corpus `4dcf211d666d110fe1fa42ce7cea2121e039fc132a449c1cf3196f1baecda789`
+- math `5f37c4591ad894079781b10319c1ffe8fb4022a1007a44447e2e0ae125b5cf1e`
+- request `27480e9bc0671af9f597cbc59d1575d297053cff9ed46ca7807c5455320cfce7`
+
+### Retrieval
+
+Запросы — названия пяти выбранных статей на английском. Использован `FrozenSearch` с `CPU()`, `initial_only=False`, `allow_hybrid=False`. Позиции RRF одинаковы во всех трёх независимых проверках (1 — первая позиция).
+
+| OpenAlex ID | Hybrid | Hybrid Graph |
+| --- | ---: | ---: |
+| W4379468756 | 1 | 1 |
+| W7196987950 | 1 | 1 |
+| W4400764135 | 1 | 2 |
+| W4389670844 | 1 | 1 |
+| W4388047165 | 2 | 2 |
+
+PASS — 5/5 в top-10 для каждого профиля на каждом запуске, 30/30 проверок. Это функциональный retrieval smoke по согласованным статьям. Результаты завершённых benchmark не пересчитывались.
+
+### Команды и свидетельства
+
+Из MAIN, с `PYTHONPATH=src`, `HF_HUB_OFFLINE=1`:
+
+```powershell
+.venv-h4/Scripts/python.exe -u data/scv2/pilot205/launch_after_approval.py first
+.venv-h4/Scripts/python.exe -u data/scv2/pilot205/verify_205.py first
+.venv-h4/Scripts/python.exe -u data/scv2/pilot205/launch_after_approval.py repeat
+.venv-h4/Scripts/python.exe -u data/scv2/pilot205/verify_205.py repeat
+.venv-h4/Scripts/python.exe -u data/scv2/pilot205/launch_after_approval.py new_run
+.venv-h4/Scripts/python.exe -u data/scv2/pilot205/verify_205.py new_run
+```
+
+Все шесть команд завершились кодом 0. Вывод сохранён в `data/scv2/pilot205/launch-{first,repeat,new_run}.log`, `verify-{first,repeat,new_run}.log`, readback — в `post-{first,repeat,new_run}.json`. В логах предупреждения об устаревших Airflow metrics и конфигурации GLiNER2. Результаты реальных БД и моделей проверены отдельно от прежних fixture tests. Существующий runner и код проекта не изменялись. Рабочие volumes не подключались к контейнеру DAG.
+
+**Оставшиеся gates.** I-CORPUS, I-KG, I-AIR и release gates открыты до остальных критериев приёмки. Live partial failure между ACK, исторические пользовательские сценарии и rollback при отказе в этом прогоне NOT RUN; EPO/fulltext остаётся расширением. Публичный runtime switch не выполнялся. Следующий шаг — оставшиеся проверки интеграционных gates на изолированном стенде.
+
+**Контроль рабочей базы после пилота — PASS.** Повторное read-only выполнение `published()`, сверки хешей шести таблиц, публичного IndexCatalog и `Storage.verify()` подтвердило исходную generation, graph digest, 200 документов, 271 chunk и 8425 entity vectors. Все три рабочих контейнера healthy. Свидетельство `production-after-pilot.json` и лог сохранены локально. Recovery-контейнеры остановлены после приёмки, их volumes с Corpus205 и checkpoint сохранены. Сравнение трёх JSON-отчётов подтвердило идентичность manifest и полных top-10 списков обоих профилей.
