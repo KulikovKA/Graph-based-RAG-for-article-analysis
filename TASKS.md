@@ -14,14 +14,14 @@
 | RES-EVAL-001 | RESEARCH | P1 | — | в работе (retrieval опубликован, расширенная оценка открыта) |
 | RES-KG-001 | RESEARCH | P0 | — | допуск KG/retrieval выполнен |
 | RES-AGENT-001 | RESEARCH | P1 | — | ожидает (дополнительная стратегия) |
-| INT-KG-001 | INTEGRATION | P0 | — | граф VERIFIED / STAGED, остаётся проверка восстановления |
-| CORPUS-001 | INTEGRATION | P0 | INT-KG-001 | PG/Qdrant/FP64 VERIFIED / STAGED, I-CORPUS открыт |
+| INT-KG-001 | INTEGRATION | P0 | — | граф VERIFIED / STAGED, restore Corpus200 PASS; replay открыт |
+| CORPUS-001 | INTEGRATION | P0 | INT-KG-001 | PG/Qdrant/FP64 VERIFIED / STAGED, restore Corpus200 PASS; I-CORPUS открыт |
 | INT-RET-001 | INTEGRATION | P0 | CORPUS-001 | /1–3 IMPLEMENTED / TESTED. V7 pilot 9/9 A2, 18/18 контекстов. I-KG открыт |
 | INT-GROQ-001 | INTEGRATION | P0 | — | в работе |
 | INT-LR-001 | INTEGRATION | P1 | INT-RET-001, TEST-001 (MVP) | ожидает retirement после G-MVP и backup |
 | APP-CHAT-001 | APPLICATION | P0 | — | выполнено |
 | APP-GUARD-001 | APPLICATION | P0 | — | в работе |
-| APP-AIR-001 | APPLICATION | P0 | INT-RET-001 | /1–2 IMPLEMENTED / TESTED на fixtures. Реальный pilot и I-AIR открыты |
+| APP-AIR-001 | APPLICATION | P0 | INT-RET-001 | /1–2 IMPLEMENTED / TESTED на fixtures. Preflight Corpus205 PASS; реальный pilot и I-AIR открыты |
 | APP-MEM-001 | APPLICATION | P0 | — | в работе |
 | APP-AGENT-001 | APPLICATION | P0 | — | ожидает |
 | APP-GRAPH-001 | APPLICATION | P0 | — | в работе |
@@ -37,7 +37,7 @@
 
 **SCV2-STORAGE-001 — COMPLETE / VERIFIED / STAGED.** [SPEC](docs/specs/SCV2-STORAGE-001.md) · [Результаты Corpus200](docs/validation/SCV2-STORAGE-001/README.md). Runtime сохраняет прежний маршрут.
 
-1. INT-KG-001 / CORPUS-001 — провести restore и проверку restart/replay на отдельном стенде, завершить сверку V1–V6 для I-CORPUS.
+1. INT-KG-001 / CORPUS-001 — [restore текущего staged Corpus200 PASS](docs/validation/APP-AIR-001/README.md#corpus200--corpus205--preflight-и-восстановление-21122026). Проверка restart/replay и сверка V1–V6 для I-CORPUS остаются открытыми.
 2. INT-RET-001/3 — [пилот V7](docs/validation/INT-RET-001/README.md) PASS на staged Corpus200. Далее проверить пользовательские сценарии, исторические источники и rollback на отдельном стенде до решения о switch. I-KG открыт.
 3. APP-AIR-001/2 — [продуктовый DAG проверен на fixtures](docs/validation/APP-AIR-001/README.md). Пилот на пяти разрешённых статьях и приёмка I-AIR требуют отдельного разрешения на запись. Проверить оба режима, изоляцию, provenance, Groq после I-SEC и rollback перед отдельным switch. Вывод legacy после G-MVP.
 

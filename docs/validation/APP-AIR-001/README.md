@@ -150,3 +150,61 @@ $env:AIR_DELTA_TEST="1"
 После теста остановить только три созданных контейнера по возвращённым ID. Контейнеры контрольного прогона остановлены. При проверке тестовый корень подменяет только allowlist исходных хешей на synthetic fixture. Это проверка протокола с реальными БД, отдельно от проверки с реальными моделями.
 
 **NOT RUN** — рабочий Corpus200, запись статьи владельца, повторный V7 на рабочей БД, сеть OpenAlex, Airflow, переключение runtime и ONNX для ingestion. Реальный add-only pilot требует отдельного разрешения. Нет блокеров проверки /1. APP-AIR-001/2, I-AIR, I-CORPUS, I-KG и release gates остаются открыты. Следующий шаг — подготовка DAG и source adapter на fixtures.
+
+## Corpus200 → Corpus205 — preflight и восстановление (21.12.2026)
+
+Задачи INT-KG-001, CORPUS-001, APP-AIR-001. Контракты [SCV2-STORAGE-001](../../specs/SCV2-STORAGE-001.md), [APP-AIR-001](../../specs/APP-AIR-001.md), [MAIN-INT-002](../../MAIN_INT_002.md). Проверен MAIN `2cfb537`, реализация продуктового DAG `b6f475a02d49cf88d8f275315ed9d41d76dcf4e8`, источник RESEARCH `9ae7ec99149d9c1b49a9a27ad52361895dfed8b2`. Субагенты не привлекались. Исходное staged поколение `d1532826-fa25-5510-9743-df36551097c9`, source generation `cdc985d9513946d30a2ffe8a4c46b6f77b527bc9c354f8a6ace5339b9877d243`.
+
+### Фактические результаты
+
+| Критерий | Метод | Результат |
+| --- | --- | --- |
+| Текущая публикация, оба ACK, отсутствие pending | `Storage.reader()`, `published()` | PASS, 200 документов, 271 chunk, 8425 entity state |
+| Согласованность трёх БД | `Storage.verify()` на текущем staged snapshot | PASS, 9613 узлов, 34845 рёбер, 988 концептов, 12914 членств, 13506 фактов, Qdrant 271/8425 с точным readback |
+| Backup действующего staged Corpus200 | `pg_dump -Fc`, `pg_restore -l`, `pg_restore --file=/dev/null`, cold tar с readonly mounts действующих Neo4j v2 и Qdrant volumes, SHA-256 | PASS, 3 архива |
+| Восстановление на отдельном стенде | `pg_restore --exit-on-error`, распаковка tar в новые volumes, `published()`, `Storage.verify()` и хеши всех исходных строк | PASS, те же generation, graph digest, corpus/math digest и точные векторы |
+| Сохранность исходного состояния после backup | повторное чтение manifest, хешей 6 таблиц и публичного IndexCatalog | PASS |
+| OpenAlex exact-ID discovery | существующие `OpenAlexClient`, `abstract()`, `discover()` | PASS, 5 запросов, 5 статей, 0 duplicates/changed/ineligible/truncated; SHA-256 аннотаций совпали при повторе |
+| Модели ingestion | `Models()` в Airflow product image, локальный registry и закреплённые версии | PASS, загрузка NER/RE/E5, предупреждения GLiNER и `embeddings.position_ids` при загрузке |
+| Модели retrieval | `CPU().embed()` и `ner.analyze()` на коротком тестовом тексте | PASS, 1×384, 6 mentions |
+| Airflow | `test_product_dag.py` в Airflow 2.11.0, отдельная SQLite metadata DB, `airflow db migrate`, `airflow dags list-import-errors -S /opt/airflow/dags/public_corpus_increment.py` | PASS, 1 компонентный тест, ошибок импорта нет; scheduler рабочего стека остановлен |
+| Регрессия компонентов | pytest для product increment, frozen, SCV2 storage | PASS, 29 тестов |
+| Actual append/replay, новые концепты и retrieval Corpus205 | подготовлен запуск и readback на восстановленной копии | NOT RUN, ожидается разрешение владельца на пять конкретных статей |
+
+Дигесты исходного поколения для повторной сверки:
+
+- graph `e15c789174d644df6b1c6541c8d306f0b84db13c6ca8d16aa454e2b38c1403ca`
+- corpus `b0e6db3a88711c4b2395909cd7b66cc117a011021c799bc140f0724b0228bbb5`
+- math `1b1659fbb76a1b8e830cd7e165427cffeb471e0971b64664c5bb81a054ddfb90`
+
+Backup `data/scv2/pilot205/backup-20261221-143845/manifest.json` локально фиксирует размер и SHA-256 файлов. PostgreSQL dump — 43 162 693 байта, Neo4j v2 archive — 1 731 317 760, Qdrant archive — 2 796 001 280. Образы PostgreSQL 17.11, Neo4j 2026.08.1-community, Qdrant 1.19.1. Для cold backup Neo4j и Qdrant временно остановлены, затем возобновлены и healthy. Изолированные recovery-контейнеры и volumes имеют префикс `pilot205-recovery-20261221-143845-`; порты хоста 35432, 37687, 36333. Восстановленные контейнеры остановлены после проверки. Corpus200 не пересчитывался, данные рабочей базы и публичный указатель сохранены.
+
+### Пакет для согласования
+
+Все работы — англоязычные журнальные статьи с доступными abstracts, относятся к тематике прогнозирования повторных госпитализаций. Сверены canonical ID, DOI, нормализованные заголовки и хеши аннотаций с Corpus200. Дополнительно проверены ID, заголовки и URL 300 записей `source_documents`. Лицензии сверены по OpenAlex и страницам издателей. W7151036007 исключена из-за расхождения CC BY и CC BY-NC.
+
+| OpenAlex | DOI | Лицензия | SHA-256 abstract |
+| --- | --- | --- | --- |
+| [W4379468756](https://openalex.org/W4379468756) | [10.1186/s12911-023-02193-5](https://doi.org/10.1186/s12911-023-02193-5) | CC BY | `4327223fb0b41bff4005537ae91d853ece03ee34303f809d2d883685dce2cd5a` |
+| [W7196987950](https://openalex.org/W7196987950) | [10.4238/d1hz1323](https://doi.org/10.4238/d1hz1323) | CC BY-SA | `336c88d37980afcf6e74f37eb9723fbb535622fef72a5be9ae245076ff7719db` |
+| [W4400764135](https://openalex.org/W4400764135) | [10.3390/make6030080](https://doi.org/10.3390/make6030080) | CC BY | `a7fbc56847d9e07e51c744a54ed4ad19547390c3ee813f5a3cf2ccc8fc8d5ee8` |
+| [W4389670844](https://openalex.org/W4389670844) | [10.1186/s12931-023-02628-7](https://doi.org/10.1186/s12931-023-02628-7) | CC BY | `8b3fd78a829dd2813ed111ec8d50ae5e9bdef767c0c3ad8115a65f2ecdbf723d` |
+| [W4388047165](https://openalex.org/W4388047165) | [10.1038/s41598-023-45925-3](https://doi.org/10.1038/s41598-023-45925-3) | CC BY | `257811e0b1a2764f3ce763d5db9fe52e1ded203ca6c289fecaafa7386f8ca091` |
+
+### Воспроизводимость и оставшаяся приёмка
+
+В локальном каталоге `data/scv2/pilot205/` сохранены `baseline.json`, `baseline-row-hashes.json`, `public-catalog.json`, `live-verification.json`, `restore-verification.json`, `candidate-manifest.json`, `exact-discovery.json`, архивы и вспомогательные скрипты. Корпус, исходные строки БД, credentials и backup остаются вне Git. Фактически выполненные команды из MAIN:
+
+```powershell
+$env:PYTHONPATH='src'
+.venv-h4/Scripts/python.exe -u data/scv2/pilot205/live.py
+.venv-h4/Scripts/python.exe -u data/scv2/pilot205/backup.py
+.venv-h4/Scripts/python.exe -u data/scv2/pilot205/restore.py
+.venv-air/Scripts/python.exe -u data/scv2/pilot205/select_candidates.py
+.venv-air/Scripts/python.exe -m pytest -o addopts= -q tests/unit/test_product_increment.py tests/unit/test_frozen.py tests/unit/test_scv2_storage.py --tb=short
+.venv-h4/Scripts/python.exe -m py_compile data/scv2/pilot205/launch_after_approval.py data/scv2/pilot205/verify_205.py
+```
+
+Указанные backup/restore команды создавали новый комплект копий и volumes, повторять их для уже проверенного комплекта избыточно. Дополнительный read-only exact-ID discovery и контроль исходных хешей выполнены через Python API существующих адаптеров. Контроль моделей и импорта DAG выполнялся в существующем `article-tracking-airflow-product:2.11.0` с read-only mounts MAIN и registry.
+
+После разрешения владельца использовать подготовленный локальный `launch_after_approval.py first` с существующим DAG, recovery network и отдельными volumes метаданных и progress. `verify_205.py first` проверяет 205 документов, точное сохранение исходных строк и FP64, оба ACK, новый parent UUID, отсутствие незавершённых patches, междокументные Shared Concepts, readback трёх БД, оба retrieval профиля без fallback и попадание выбранной статьи в top-10 по её заголовку. Повтор того же run и отдельный новый run с теми же ID проверяются режимами `repeat` и `new_run` с сопоставлением manifest, счётчиков и хешей. Все эти проверки Corpus205 имеют статус NOT RUN. Live partial failure/recovery, EPO, I-KG, I-CORPUS, I-AIR и релизные gates остаются открытыми.
