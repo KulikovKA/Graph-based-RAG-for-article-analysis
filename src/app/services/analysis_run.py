@@ -30,6 +30,7 @@ from app.domain.contracts import (
 )
 from app.domain.evidence import CandidateEvidence, RetrievalResult, RetrievalUnavailable
 from app.domain.inference import InferenceCancelled, InferenceConfigurationError
+from app.domain.planner import PROMPT_VERSION as PLANNER_PROMPT_VERSION
 from app.domain.planner import IdeaV1, IntentPlanner, PlannerContext, PlannerResult
 from app.integrations.translation import TranslationError, TranslationService, detect_language
 from app.services.analyst import (
@@ -52,6 +53,8 @@ from app.services.evidence_pack import (
     TokenizerJsonCounter,
     build_evidence_pack,
 )
+from app.services.frozen_context import restore_text
+from app.services.guarded_run import FrozenAnalysisProfile, GuardedRun
 from app.services.idea_state import (
     AppliedPlan,
     IdeaStateService,
@@ -154,6 +157,7 @@ class _RunInput:
     pack: EvidencePack | None
     coverage: CoverageV1 | None
     snapshot_exists: bool
+    frozen_text: str | None = None
 
 
 class AnalysisRunService:
@@ -173,6 +177,7 @@ class AnalysisRunService:
         config: AnalysisRunConfig | None = None,
         stage_cache: ScopedStageCache | None = None,
         translation: TranslationService | None = None,
+        frozen_profile: FrozenAnalysisProfile | None = None,
     ) -> None:
         if len(retrieval_config_hash) != 64 or not analyst_tokenizer_version:
             raise ValueError("retrieval and tokenizer versions are required")
@@ -187,6 +192,16 @@ class AnalysisRunService:
         self.config = config or AnalysisRunConfig()
         self.stage_cache = stage_cache
         self.translation = translation
+        self.frozen_profile = frozen_profile
+        if frozen_profile is not None and analyst.relation_classifier is not None:
+            raise ValueError("FROZEN требует Analyst с AnalysisDraftV1")
+        if frozen_profile is not None:
+            identity = (
+                "frozen-012-v1", retrieval_config_hash, frozen_profile.profile,
+                frozen_profile.allow_hybrid, frozen_profile.engine.degraded_a0,
+                frozen_profile.engine.initial_only,
+            )
+            self.retrieval_config_hash = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
     async def execute(
         self,
@@ -201,8 +216,30 @@ class AnalysisRunService:
         deadline = time.monotonic() + self.config.deadline_seconds
         counts = ProgressCounts()
         data = self._read_input(run_id, worker=worker, token=lease_token)
+        guarded = None
+        if self.frozen_profile is not None:
+            guarded = GuardedRun(
+                self.session_factory, self.frozen_profile,
+                run_id=run_id, owner_id=data.owner_id, conversation_id=data.conversation_id,
+                worker=worker, token=lease_token, deadline=deadline, cancel=cancel,
+                count=self.token_counter,
+                load_evidence=self._load_guard_evidence,
+                retrieval_config_hash=self.retrieval_config_hash,
+                runtime_identity={
+                    "planner_model": self.planner.model_id,
+                    "planner_prompt": PLANNER_PROMPT_VERSION,
+                    "analyst_model": self.analyst.model_id,
+                    "analyst_prompt": ANALYST_PROMPT_VERSION,
+                    "tokenizer": self.analyst_tokenizer_version,
+                    "output_tokens": self.config.output_tokens,
+                },
+            )
+            deadline = guarded.budget.deadline
         response_language: Literal["en", "ru"] = "ru"
-        if self.translation is not None and detect_language(data.message) == "en":
+        if (
+            (self.translation is not None or guarded is not None)
+            and detect_language(data.message) == "en"
+        ):
             response_language = "en"
         if data.applied is not None:
             applied = data.applied
@@ -244,6 +281,7 @@ class AnalysisRunService:
                     request_id=data.request_id,
                     timeout=self._remaining(deadline),
                     cancel=cancel,
+                    **({"guarded": guarded.complete_json} if guarded is not None else {}),
                 )
             except InferenceCancelled:
                 raise RunCancelled("run cancelled during planning") from None
@@ -281,6 +319,7 @@ class AnalysisRunService:
         decision = applied.decision
         pack = data.pack
         coverage = data.coverage
+        frozen_text = data.frozen_text
 
         if data.snapshot_exists:
             if pack is None or coverage is None:
@@ -288,6 +327,38 @@ class AnalysisRunService:
             counts = ProgressCounts(
                 feature_count=len(idea.features),
                 selected_document_count=len({item.document_id for item in pack.items}),
+            )
+        elif decision.requires_retrieval and guarded is not None:
+            generation_id = decision.retrieval_key.generation_id if decision.retrieval_key else None
+            if generation_id is None:
+                raise TerminalJobFailure("INDEX_GENERATION_UNAVAILABLE")
+            started = self._now()
+            await self._stage(
+                run_id, worker, lease_token, attempt, "retrieving", "started",
+                started, counts, progress, cancel,
+            )
+            language = "en" if detect_language(data.query) == "en" else "ru"
+            frozen = await guarded.search(data.query, language, generation_id)
+            self._check(cancel, deadline)
+            pack, coverage, frozen_text = frozen.pack, frozen.coverage(), frozen.text
+            counts = ProgressCounts(
+                feature_count=len(idea.features),
+                candidate_count=int(frozen.snapshot["candidate_count"]),
+                selected_document_count=len({item.document_id for item in pack.items}),
+            )
+            if not self._save_snapshot(
+                run_id, worker=worker, token=lease_token,
+                snapshot=frozen.snapshot, evidence=frozen.evidence,
+                coverage=coverage, generation_id=generation_id,
+            ):
+                raise LeaseLost("lease lost before FROZEN snapshot commit")
+            data = self._read_input(run_id, worker=worker, token=lease_token)
+            if data.pack is None or data.frozen_text is None:
+                raise TerminalJobFailure("INVALID_FROZEN_SNAPSHOT")
+            pack, frozen_text = data.pack, data.frozen_text
+            await self._stage(
+                run_id, worker, lease_token, attempt, "retrieving", "completed",
+                started, counts, progress, cancel,
             )
         elif decision.requires_retrieval:
             generation_id = decision.retrieval_key.generation_id if decision.retrieval_key else None
@@ -471,6 +542,13 @@ class AnalysisRunService:
             cancel,
         )
         try:
+            guarded_args: dict[str, Any] = {}
+            if guarded is not None:
+                guarded_args = {
+                    "guarded": guarded.complete_json, "frozen_text": frozen_text,
+                    "qa_question": data.message if decision.historical else None,
+                    "focus_evidence_ids": decision.focus_evidence_ids,
+                }
             result = await self.analyst.analyze(
                 idea=idea,
                 pack=pack,
@@ -480,11 +558,14 @@ class AnalysisRunService:
                 max_output_tokens=self.config.output_tokens,
                 cancel=cancel,
                 response_language=response_language,
+                **guarded_args,
             )
         except InferenceCancelled:
             raise RunCancelled("run cancelled during Analyst inference") from None
         except InferenceConfigurationError:
             raise TerminalJobFailure("ANALYST_CONFIGURATION_ERROR") from None
+        except AnalystViolation as exc:
+            raise TerminalJobFailure(str(exc)) from None
         self._check(cancel, deadline)
         await self._stage(
             run_id,
@@ -515,6 +596,8 @@ class AnalysisRunService:
         result = self._verify_result(
             result, idea=idea, pack=pack, coverage=coverage, response_language=response_language
         )
+        if guarded is not None:
+            await guarded.validate(result.analysis)
         self._check(cancel, deadline)
         if not self._record_runtime_versions(run_id, worker, lease_token):
             raise LeaseLost("lease lost before result commit")
@@ -724,10 +807,12 @@ class AnalysisRunService:
             run = repo.fenced_run(run_id, worker=worker, token=token)
             if run is None:
                 raise LeaseLost("lease not held")
+            if self.frozen_profile is None and "guarded_run_v1" in run.config_versions_json:
+                raise TerminalJobFailure("GUARDED_PROFILE_REQUIRED")
             message = OwnedRepository(session).get_message(
                 run.message_id, owner_id=run.owner_user_id
             )
-            if message is None:
+            if message is None or message.conversation_id != run.conversation_id:
                 raise TerminalJobFailure("RUN_MESSAGE_NOT_FOUND")
             memory = MemoryService(session)
             context_memory = memory.context(run.owner_user_id, run.conversation_id, query=run.query)
@@ -785,6 +870,11 @@ class AnalysisRunService:
             snapshot_exists = run.evidence_snapshot_json is not None
             pack = self._load_pack(session, run) if snapshot_exists else None
             coverage = self._coverage(run.coverage_json) if snapshot_exists else None
+            frozen_text = None
+            if snapshot_exists and pack is not None:
+                frozen_text = self._load_frozen_text(session, run, pack)
+                if frozen_text is not None and self.frozen_profile is None:
+                    raise TerminalJobFailure("GUARDED_PROFILE_REQUIRED")
             return _RunInput(
                 run_id=run.id,
                 owner_id=run.owner_user_id,
@@ -800,6 +890,7 @@ class AnalysisRunService:
                 pack=pack,
                 coverage=coverage,
                 snapshot_exists=snapshot_exists,
+                frozen_text=frozen_text,
             )
 
     def _apply_plan(
@@ -926,14 +1017,44 @@ class AnalysisRunService:
                 or item.section != chunk.section
                 or item.language != chunk.language
                 or chunk.text[item.span_start : item.span_end] != item.quoted_span
+                or (
+                    "frozen" in snapshot and evidence.index_generation_id != run.index_generation_id
+                )
             ):
                 raise TerminalJobFailure("INVALID_EVIDENCE_SNAPSHOT")
         if len(items) != len(rows):
             raise TerminalJobFailure("INVALID_EVIDENCE_SNAPSHOT")
+        frozen = snapshot.get("frozen")
+        if "frozen" in snapshot:
+            if (
+                not isinstance(frozen, dict)
+                or type(frozen.get("tokens")) is not int
+                or frozen.get("budget") != 8192
+                or not 0 <= frozen["tokens"] <= 8192
+            ):
+                raise TerminalJobFailure("INVALID_FROZEN_SNAPSHOT")
+            return EvidencePack(tuple(items), frozen["tokens"], 8192)
         count = self._count_prompt_tokens(
             self._idea_for_run(session, run), self._coverage(run.coverage_json), items
         )
         return EvidencePack(tuple(items), count, self.config.analyst_token_budget)
+
+    @staticmethod
+    def _load_frozen_text(session: Session, run: AnalysisRun, pack: EvidencePack) -> str | None:
+        snapshot = run.evidence_snapshot_json or {}
+        if "frozen" not in snapshot:
+            return None
+        try:
+            return restore_text(session, run.index_generation_id, snapshot, pack)
+        except (KeyError, TypeError, ValueError):
+            raise TerminalJobFailure("INVALID_FROZEN_SNAPSHOT") from None
+
+    def _load_guard_evidence(
+        self, session: Session, run: AnalysisRun,
+    ) -> tuple[IdeaV1, EvidencePack]:
+        pack = self._load_pack(session, run)
+        self._load_frozen_text(session, run, pack)
+        return self._idea_for_run(session, run), pack
 
     def _idea_for_run(self, session: Session, run: AnalysisRun) -> IdeaV1:
         version = session.get(IdeaVersion, run.idea_version_id) if run.idea_version_id else None
@@ -1096,17 +1217,22 @@ class AnalysisRunService:
             "analysis_pipeline_v1": {
                 "retrieval_config_hash": self.retrieval_config_hash,
                 "analyst_tokenizer_version": self.analyst_tokenizer_version,
-                "analyst_token_budget": self.config.analyst_token_budget,
+                "analyst_token_budget": (
+                    self.frozen_profile.prompt_token_limit if self.frozen_profile is not None
+                    else self.config.analyst_token_budget
+                ),
                 "deadline_seconds": self.config.deadline_seconds,
                 "planner_model_id": planner_model,
-                "planner_prompt_version": "planner_v1",
+                "planner_prompt_version": PLANNER_PROMPT_VERSION,
                 "analyst_model_id": analyst_model,
-                "analyst_model_revision": revisions.get(analyst_model),
+                "analyst_model_revision": (
+                    revisions.get(analyst_model) if self.frozen_profile is None else None
+                ),
                 "analyst_prompt_version": ANALYST_PROMPT_VERSION,
                 "analysis_schema_version": 1,
                 "validator_version": "analyst_validator_v1",
                 "renderer_version": RENDERER_VERSION,
-                "reasoning_effort": "low",
+                "reasoning_effort": "default" if self.frozen_profile is not None else "low",
                 "output_tokens": self.config.output_tokens,
             },
         }

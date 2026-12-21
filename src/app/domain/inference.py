@@ -79,6 +79,14 @@ class JsonResult:
     metadata: InferenceMetadata
 
 
+class GuardedCompletion(Protocol):
+    async def __call__(
+        self, *, system: str, data: dict[str, Any], model_id: str,
+        prompt_version: str, request_id: str, timeout: float,
+        schema: dict[str, Any], max_output_tokens: int,
+    ) -> JsonResult: ...
+
+
 class InferenceProvider(Protocol):
     async def complete_json(
         self,

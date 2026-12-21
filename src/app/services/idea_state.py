@@ -145,6 +145,7 @@ class IdeaStateService:
         run = JobRepository(self.session).fenced_run(run_id, worker=worker, token=lease_token)
         if run is None:
             raise PlannerFenceLost("PLANNER_FENCE_LOST")
+        JobRepository(self.session).require_guarded_consent(run)
         if run.planner_applied_at is not None:
             decision = PlannerDecision.model_validate_json(
                 json.dumps(run.config_versions_json["planner_v1"])
@@ -267,3 +268,11 @@ class IdeaStateService:
                 if column.name != "run_id"
             }
             self.session.add(RunEvidence(run_id=run.id, **values))
+        if isinstance(snapshot, dict) and "guarded_run_v1" in run.config_versions_json:
+            from app.services.run_events import add_event
+
+            add_event(self.session, run, "sources_ready", {
+                "schema_version": 1,
+                "sources": snapshot.get("sources", []),
+                "coverage": run.coverage_json,
+            })

@@ -20,6 +20,7 @@ from app.services.analysis_run import (
     StageProgress,
     TerminalJobFailure,
 )
+from app.services.guard import GuardDenied
 from app.services.run_events import append_progress
 from app.storage.jobs import JobLease, JobRepository
 from app.storage.models import AnalysisRun
@@ -113,6 +114,12 @@ class AnalysisWorker:
             return True
         except TerminalJobFailure as exc:
             self._fail(lease, exc.error_code)
+            return True
+        except GuardDenied:
+            if cancel.is_set():
+                self._finish_cancelled(lease)
+            else:
+                self._fail(lease, "GUARD_DENIED")
             return True
         except asyncio.CancelledError:
             # Backend cancellation is awaited inside its generation gate; leave an interrupted

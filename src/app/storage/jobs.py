@@ -198,9 +198,12 @@ class JobRepository:
         if fenced is None:
             return False
         run = fenced[1]
+        self.require_guarded_consent(run)
         if run.evidence_snapshot_json is not None:
             return False
-        if len(evidence) > 36:
+        # FROZEN имеет самостоятельный бюджет 8192 E5 tokens и до 20 окон.
+        # Границы окна могут пересекать несколько исходных chunks.
+        if len(evidence) > (8192 if "frozen" in snapshot else 36):
             raise ValueError("evidence pack exceeds the bounded evidence limit")
         if (
             self.session.scalar(
@@ -251,6 +254,20 @@ class JobRepository:
         fenced = self._fenced(run_id, worker=worker, token=token)
         return fenced[1] if fenced is not None else None
 
+    def require_guarded_consent(self, run: AnalysisRun) -> None:
+        """Проверка под блокировкой run, общей с grant/revoke."""
+        guarded = run.config_versions_json.get("guarded_run_v1")
+        if guarded is None:
+            return
+        from app.services.guard import GuardDenied
+        from app.services.guard_consent import granted
+
+        consent = granted(self.session, run.id)
+        if consent is None or str(consent.revision) != guarded["consent_revision"]:
+            raise GuardDenied("GUARD_SCOPE_OR_CONSENT")
+        if self._now().timestamp() >= guarded["deadline_at"]:
+            raise GuardDenied("GUARD_EXPIRED")
+
     def complete(
         self,
         run_id: UUID,
@@ -270,6 +287,7 @@ class JobRepository:
         if fenced is None:
             return False
         job, run, now = fenced
+        self.require_guarded_consent(run)
         if not run.legacy_projection and (
             public_analysis is None
             or answer_presentation is None

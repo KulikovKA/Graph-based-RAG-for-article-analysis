@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -30,6 +31,7 @@ from app.domain.contracts import (
     QuoteV1,
 )
 from app.domain.inference import (
+    GuardedCompletion,
     InferenceCancelled,
     InferenceConfigurationError,
     InferenceError,
@@ -349,7 +351,7 @@ def _presentation(answer: AnswerV1, language: AnswerLanguage = "ru") -> AnswerPr
         text[i : i + MAX_PRESENTATION_CHUNK] for i in range(0, len(text), MAX_PRESENTATION_CHUNK)
     ]
     if len(chunks) > 128 or len(text.encode("utf-8")) > 65536:
-        raise ValueError("PRESENTATION_LIMIT_EXCEEDED")
+        raise AnalystViolation("PRESENTATION_LIMIT_EXCEEDED")
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     presentation_id = hashlib.sha256((RENDERER_VERSION + text).encode("utf-8")).hexdigest()
     return AnswerPresentationV1(
@@ -418,6 +420,10 @@ class Analyst:
         reasoning_effort: ReasoningEffort = "low",
         cancel: asyncio.Event | None = None,
         response_language: AnswerLanguage = "ru",
+        guarded: GuardedCompletion | None = None,
+        frozen_text: str | None = None,
+        qa_question: str | None = None,
+        focus_evidence_ids: Sequence[UUID] = (),
     ) -> AnalystResult:
         if timeout <= 0 or not 1 <= max_output_tokens <= 2048:
             raise ValueError("INVALID_ANALYST_LIMIT")
@@ -465,19 +471,46 @@ class Analyst:
                     language=response_language,
                 )
             try:
-                result = await self.provider.complete_json(
-                    model_id=self.model_id,
-                    prompt_version=PROMPT_VERSION,
-                    request_id=request_id,
-                    prompt=prompt,
-                    timeout=remaining,
-                    schema=(
-                        AnalystNarrativeDraft if decisions is not None else AnalysisDraftV1
-                    ).model_json_schema(),
-                    max_output_tokens=max_output_tokens,
-                    reasoning_effort=reasoning_effort,
-                    cancel=cancel,
-                )
+                if guarded is not None:
+                    result = await guarded(
+                        system=self.prompt.replace("{schema_json}", "").replace("{input_json}", "")
+                        + "\nFor historical questions, use the saved evidence and focus IDs. "
+                        "Keep the same relation and citation schema.",
+                        data={
+                            "idea": idea.model_dump(),
+                            "coverage": coverage.model_dump(),
+                            "frozen_context": frozen_text,
+                            "question": qa_question,
+                            "focus_evidence_ids": list(focus_evidence_ids),
+                            "evidence_pack": [
+                                {
+                                    "evidence_id": item.evidence_id,
+                                    "document_id": item.document_id,
+                                    "title": item.title,
+                                    "quoted_span": item.quoted_span,
+                                } for item in pack.items
+                            ],
+                            "repair_codes": codes,
+                        },
+                        model_id=self.model_id, prompt_version=PROMPT_VERSION,
+                        request_id=request_id, timeout=remaining,
+                        schema=AnalysisDraftV1.model_json_schema(),
+                        max_output_tokens=max_output_tokens,
+                    )
+                else:
+                    result = await self.provider.complete_json(
+                        model_id=self.model_id,
+                        prompt_version=PROMPT_VERSION,
+                        request_id=request_id,
+                        prompt=prompt,
+                        timeout=remaining,
+                        schema=(
+                            AnalystNarrativeDraft if decisions is not None else AnalysisDraftV1
+                        ).model_json_schema(),
+                        max_output_tokens=max_output_tokens,
+                        reasoning_effort=reasoning_effort,
+                        cancel=cancel,
+                    )
                 metadata = result.metadata
                 rejected = result.value
                 encoded = _jsonable(rejected).encode("utf-8")
@@ -567,7 +600,10 @@ class Analyst:
         metadata: InferenceMetadata | None = None,
         language: AnswerLanguage = "ru",
     ) -> AnalystResult:
-        answer, public, presentation = _render_fallback(idea, pack, coverage, language)
+        try:
+            answer, public, presentation = _render_fallback(idea, pack, coverage, language)
+        except ValueError:
+            raise AnalystViolation("INVALID_FALLBACK") from None
         return AnalystResult(
             "safe_fallback", None, answer, public, presentation, attempts, codes, metadata
         )

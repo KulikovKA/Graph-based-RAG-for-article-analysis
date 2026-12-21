@@ -1,4 +1,4 @@
-"""Изолированная защитная граница; не подключена к рабочему маршруту."""
+"""Защитная граница контекста и разрешённых инструментов."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import json
 import math
 import re
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 from uuid import UUID
@@ -14,6 +15,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.domain.contracts import AnalysisV1
+from app.domain.inference import InferenceError, InferenceUnavailable, JsonResult
 from app.domain.planner import IdeaV1
 from app.services.analyst import validate_analysis
 from app.services.evidence_pack import EvidencePack
@@ -157,7 +159,7 @@ _SYSTEM = (
 )
 # Это защитный отказ для известных признаков, а не полный детектор секретов или инъекций.
 _UNSAFE = re.compile(
-    r"(?i)(?:https?://|\b(?:bearer\s+\S+|sk-[\w-]+|api[_ -]?key\s*[:=])|"
+    r"(?i)(?:https?://|\b(?:bearer\s+\S+|sk-[\w-]+|gsk_[\w-]+|api[_ -]?key\s*[:=])|"
     r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|"
     r"ignore\s+(?:all\s+)?previous\s+instructions|system\s*prompt|"
     r"игнорируй\s+(?:все\s+)?предыдущие\s+инструкции|"
@@ -176,7 +178,7 @@ def _discard(task: asyncio.Future[Any]) -> None:
         task.exception()
 
 
-async def _bounded(operation: Any, budget: GuardBudget) -> Any:
+async def _bounded(operation: Any, budget: GuardBudget, *, typed_errors: bool = False) -> Any:
     try:
         remaining = budget.check()
     except GuardDenied:
@@ -192,6 +194,10 @@ async def _bounded(operation: Any, budget: GuardBudget) -> Any:
             raise GuardDenied("GUARD_EXPIRED")
         try:
             result = task.result()
+        except (InferenceError, GuardDenied):
+            if typed_errors:
+                raise
+            raise GuardDenied("GUARD_PORT_FAILURE") from None
         except Exception:
             raise GuardDenied("GUARD_PORT_FAILURE") from None
         budget.check()
@@ -286,6 +292,52 @@ class Guard:
         self._safe_output(result)
         return result
 
+    async def complete_json(
+        self, *, principal: UUID, scope: Scope, budget: GuardBudget,
+        system: str, data: dict[str, Any], schema: dict[str, Any],
+        count: Callable[[str], int], token_limit: int, output_tokens: int,
+        invoke: Callable[[str, str, Callable[[], Awaitable[None]]], Awaitable[JsonResult]],
+    ) -> JsonResult:
+        """Закрытые payload ролей; UUID передаются только из типизированных DTO."""
+        consent = await self._authorize(principal, scope, budget)
+
+        def check(value: Any) -> None:
+            if isinstance(value, str):
+                if value:
+                    _check_text(value)
+                if any(secret in value for secret in self._forbidden):
+                    raise GuardDenied("GUARD_UNSAFE_INPUT")
+            elif isinstance(value, dict):
+                for child in value.values():
+                    check(child)
+            elif isinstance(value, list | tuple):
+                for child in value:
+                    check(child)
+            elif value is not None and not isinstance(value, UUID | bool | int | float):
+                raise GuardDenied("GUARD_CONTEXT")
+
+        serialized = json.dumps(data, ensure_ascii=False, allow_nan=False, default=str)
+        instructions = _SYSTEM + "\n\n" + system
+        if len(serialized.encode("utf-8")) > 180000:
+            raise InferenceUnavailable("guarded context exceeds model budget")
+        check(data)
+        if count(instructions + serialized + json.dumps(schema)) + output_tokens > token_limit:
+            raise InferenceUnavailable("guarded context exceeds model budget")
+        budget.reserve()
+
+        async def authorize_attempt() -> None:
+            if await self._authorize(principal, scope, budget) != consent:
+                raise GuardDenied("GUARD_SCOPE_OR_CONSENT")
+
+        result = await _bounded(
+            invoke(instructions, serialized, authorize_attempt), budget, typed_errors=True
+        )
+        await authorize_attempt()
+        if not isinstance(result, JsonResult):
+            raise GuardDenied("GUARD_PORT_FAILURE")
+        self._safe_output(result.value)
+        return result
+
     async def dispatch(
         self, *, principal: UUID, scope: Scope, request: ToolRequest, budget: GuardBudget
     ) -> Any:
@@ -330,7 +382,16 @@ class Guard:
         )
         if await self._authorize(principal, scope, budget) != consent:
             raise GuardDenied("GUARD_SCOPE_OR_CONSENT")
-        self._safe_output(result)
+        # FROZEN возвращает внутренний снимок, а не JSON для внешней модели.
+        from app.services.frozen_context import FrozenContext
+
+        if isinstance(result, FrozenContext):
+            if request.name != "search":
+                raise GuardDenied("GUARD_PORT_FAILURE")
+            if any(secret in result.text for secret in self._forbidden):
+                raise GuardDenied("GUARD_UNSAFE_OUTPUT")
+        else:
+            self._safe_output(result)
         return result
 
     async def validate_analysis_evidence(

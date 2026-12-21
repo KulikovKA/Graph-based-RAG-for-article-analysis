@@ -188,6 +188,7 @@ def test_service_keeps_lease_and_skips_legacy(monkeypatch):
                 dict(
                     generation=GENERATION,
                     rrf=[],
+                    channels={"bm25": [], "dense": []},
                     requested="hybrid",
                     profile="hybrid",
                     translation={"profile": "EN_BYPASS"},
@@ -224,6 +225,7 @@ def test_service_keeps_lease_and_skips_legacy(monkeypatch):
     assert not events
     empty = asyncio.run(call(UUID(GENERATION)))
     assert empty.text == "" and not empty.evidence
+    assert [channel.status for channel in empty.coverage().channels] == ["empty", "empty"]
     assert events == ["lease", "bind", "release"]
 
 

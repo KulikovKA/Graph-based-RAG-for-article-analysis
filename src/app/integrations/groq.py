@@ -1,13 +1,14 @@
 """Изолированный Groq-адаптер; включение в рабочий профиль требует I-SEC."""
 
 import asyncio
+import hashlib
 import json
 import math
 import random
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
@@ -103,6 +104,36 @@ class GroqBudget:
     _currency: str | None = field(default=None, init=False, repr=False)
     _pending: set[int] = field(default_factory=set, repr=False)
     _lock: Any = field(default_factory=threading.Lock, repr=False)
+
+    def reservation_state(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "requests": self.requests, "tokens": self.reserved_tokens,
+                "cost": str(self.reserved_cost), "currency": self._currency,
+                "exhausted": self._exhausted,
+            }
+
+    def restore_reservation_state(self, state: dict[str, Any]) -> None:
+        """Восстановление консервативного резерва в новом provider после replay."""
+        try:
+            requests, tokens = state["requests"], state["tokens"]
+            cost = Decimal(state["cost"])
+            currency, exhausted = state["currency"], state["exhausted"]
+            if (
+                type(requests) is not int or not 0 <= requests <= self.max_requests
+                or type(tokens) is not int or not 0 <= tokens <= self.max_tokens
+                or not cost.is_finite() or not 0 <= cost <= self.max_cost
+                or (currency is not None and (not isinstance(currency, str) or not currency))
+                or type(exhausted) is not bool
+            ):
+                raise ValueError
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            raise InferenceConfigurationError("invalid saved budget") from None
+        with self._lock:
+            if self.requests or self._pending:
+                raise InferenceConfigurationError("budget already used")
+            self.requests, self.reserved_tokens, self.reserved_cost = requests, tokens, cost
+            self._currency, self._exhausted = currency, exhausted
 
     def reserve(self, input_tokens: int, output_tokens: int, price: GroqPrice) -> int:
         cost = price.cost(input_tokens, output_tokens)
@@ -316,6 +347,7 @@ class GroqProvider:
         input_reserve: int,
         output_reserve: int,
         aborted: asyncio.Event,
+        before_request: Callable[[], Awaitable[None]] | None = None,
     ) -> tuple[dict[str, Any], int]:
         async with self._slots:
             for index in range(self._attempts):
@@ -324,6 +356,10 @@ class GroqProvider:
                 attempt = self.budget.reserve(input_reserve, output_reserve, price)
                 retry_after = None
                 try:
+                    if before_request is not None:
+                        await before_request()
+                    if aborted.is_set():
+                        raise InferenceCancelled("inference cancelled")
                     async with self._client.stream(
                         "POST",
                         "/openai/v1/chat/completions",
@@ -402,6 +438,7 @@ class GroqProvider:
         reasoning_effort: ReasoningEffort,
         cancel: asyncio.Event | None,
         system: str | None = None,
+        before_request: Callable[[], Awaitable[None]] | None = None,
     ) -> tuple[str, InferenceMetadata]:
         started = time.monotonic()
         if not prompt:
@@ -448,7 +485,7 @@ class GroqProvider:
             raise InferenceTimeout("inference deadline exceeded")
         aborted = asyncio.Event()
         payload, attempts = await self._bounded(
-            self._request(body, price, len(encoded), max_output_tokens, aborted),
+            self._request(body, price, len(encoded), max_output_tokens, aborted, before_request),
             remaining,
             cancel,
             aborted,
@@ -548,6 +585,7 @@ class GroqProvider:
         schema: dict[str, Any],
         max_output_tokens: int,
         cancel: asyncio.Event | None = None,
+        before_request: Callable[[], Awaitable[None]] | None = None,
     ) -> JsonResult:
         try:
             value = json.loads(data, parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
@@ -559,7 +597,7 @@ class GroqProvider:
             model_id=model_id, prompt_version=prompt_version, request_id=request_id,
             prompt=data, timeout=timeout, schema=schema, max_output_tokens=max_output_tokens,
             context_window=None, reasoning_effort="default", thinking=None, cancel=cancel,
-            system=system,
+            system=system, before_request=before_request,
         )
 
     async def _complete_json(
@@ -577,6 +615,7 @@ class GroqProvider:
         thinking: bool | None,
         cancel: asyncio.Event | None,
         system: str | None,
+        before_request: Callable[[], Awaitable[None]] | None = None,
     ) -> JsonResult:
         started = time.monotonic()
         role = self._role(
@@ -593,6 +632,7 @@ class GroqProvider:
             reasoning_effort=reasoning_effort,
             cancel=cancel,
             system=system,
+            before_request=before_request,
         )
         try:
             value = json.loads(
@@ -695,6 +735,15 @@ class GroqProviderFactory:
         self._validator, self._local = validator, local
         self._max_parallel, self._max_attempts = max_parallel, max_attempts
         self._slots = asyncio.Semaphore(max_parallel)
+        # Закрепить роли, тарифы и retry profile при повторном исполнении run.
+        self.profile_digest = hashlib.sha256(json.dumps(
+            {
+                "roles": {name: asdict(role) for name, role in self._roles.items()},
+                "prices": {name: asdict(price) for name, price in self._prices.items()},
+                "max_attempts": max_attempts,
+            },
+            sort_keys=True, default=str,
+        ).encode()).hexdigest()
 
     def for_run(self, *, max_requests: int, max_tokens: int, max_cost: Decimal) -> GroqProvider:
         return GroqProvider(

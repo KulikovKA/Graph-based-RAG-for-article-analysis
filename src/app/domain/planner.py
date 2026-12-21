@@ -20,6 +20,7 @@ from pydantic import (
 )
 
 from app.domain.inference import (
+    GuardedCompletion,
     InferenceCancelled,
     InferenceConfigurationError,
     InferenceError,
@@ -410,6 +411,7 @@ class IntentPlanner:
         timeout: float,
         summary: str = "",
         cancel: asyncio.Event | None = None,
+        guarded: GuardedCompletion | None = None,
     ) -> PlannerResult:
         if not message.strip() or len(message) > 16000 or len(summary) > 4000 or timeout <= 0:
             raise ValueError("INVALID_PLANNER_INPUT")
@@ -433,16 +435,39 @@ class IntentPlanner:
             if remaining <= 0:
                 return PlannerResult(clarify(context.version), attempt - 1, ("DEADLINE",))
             try:
-                result = await self.provider.complete_json(
-                    model_id=self.model_id,
-                    prompt_version=PROMPT_VERSION,
-                    request_id=request_id,
-                    prompt=prompt,
-                    timeout=remaining,
-                    schema=PlannerDraftV2.model_json_schema(),
-                    max_output_tokens=4096,
-                    cancel=cancel,
-                )
+                if guarded is not None:
+                    # Идентификаторы источников разрешаются локально по ordinal.
+                    result = await guarded(
+                        system=self.prompt + "\nReturn PlannerDraftV2 using feature text and "
+                        "source ordinals. The server resolves all identifiers.",
+                        data={
+                            "message": message,
+                            "summary": summary,
+                            "idea": (
+                                context.idea.model_dump(exclude={"features": {"__all__": {"id"}}})
+                                if context.idea else None
+                            ),
+                            "idea_version": context.version,
+                            "sources": [
+                                {"ordinal": s.ordinal, "title": s.title} for s in context.sources
+                            ],
+                            "repair_codes": codes,
+                        },
+                        model_id=self.model_id, prompt_version=PROMPT_VERSION,
+                        request_id=request_id, timeout=remaining,
+                        schema=PlannerDraftV2.model_json_schema(), max_output_tokens=4096,
+                    )
+                else:
+                    result = await self.provider.complete_json(
+                        model_id=self.model_id,
+                        prompt_version=PROMPT_VERSION,
+                        request_id=request_id,
+                        prompt=prompt,
+                        timeout=remaining,
+                        schema=PlannerDraftV2.model_json_schema(),
+                        max_output_tokens=4096,
+                        cancel=cancel,
+                    )
                 if cancel is not None and cancel.is_set():
                     raise InferenceCancelled("planner cancelled")
                 if time.monotonic() >= deadline:

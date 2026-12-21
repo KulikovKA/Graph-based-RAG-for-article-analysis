@@ -57,7 +57,10 @@ class TokenizerJsonCounter:
             from tokenizers import Tokenizer
         except ImportError as exc:
             raise RuntimeError("tokenizers is required for evidence budgeting") from exc
-        return cls(Tokenizer.from_file(str(path)))
+        tokenizer = Tokenizer.from_file(str(path))
+        tokenizer.no_truncation()
+        tokenizer.no_padding()
+        return cls(tokenizer)
 
     def __call__(self, text: str) -> int:
         encode = getattr(self._tokenizer, "encode", None)

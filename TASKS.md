@@ -23,7 +23,7 @@
 | APP-GUARD-001 | APPLICATION | P0 | — | в работе; consent и Guard/Groq на PostgreSQL/MockTransport PASS, I-SEC открыт |
 | APP-AIR-001 | APPLICATION | P0 | INT-RET-001 | /1–2 IMPLEMENTED / TESTED. Реальный pilot Corpus205, два повтора и partial replay PASS; I-AIR открыт |
 | APP-MEM-001 | APPLICATION | P0 | — | в работе |
-| APP-AGENT-001 | APPLICATION | P0 | — | готова к независимой разработке на контрактах и fixtures; пользовательский Groq до I-SEC закрыт |
+| APP-AGENT-001 | APPLICATION | P0 | — | защищённый bounded flow на fixtures реализован; интеграционная приёмка I-SEC и I-AGENT открыта |
 | APP-GRAPH-001 | APPLICATION | P0 | — | в работе |
 | APP-UI-001 | APPLICATION | P0 | — | в работе |
 | APP-EXPORT-001 | APPLICATION | P0 | — | в работе |
@@ -53,7 +53,7 @@
 
 Подзадачи принадлежат существующим карточкам. Их критерии V1–V9, порядок M1–M5, фиксированные 9 CALIBRATION ID и 18 context digests приведены в [MAIN-INT-002](docs/MAIN_INT_002.md). Можно заранее готовить компонентные fixtures и API/guard/UI contracts. Семь этапов определяют последовательность реального соединения. P1 и legacy retirement не блокируют MVP. Corpus500, NPU, расширенная мультиагентность и дополнительные retrieval benchmark в P0 не входят.
 
-[Третья волна MAIN](docs/SDD_VERIFICATION_REPORT.md#третья-волна-main-2425-ноября-2026) добавила проверки прикладных компонентов и [локального доступа](docs/LOCAL_ADMIN.md). INT-GROQ-001, APP-GUARD-001, APP-MEM-001, APP-EXPORT-001, APP-UI-001, APP-GRAPH-001 и APP-AIR-001 остаются в работе до соответствующей интеграционной приёмки. APP-CHAT-001 выполнена. Для локального входа в продуктовый PostgreSQL остаётся необходим действующий пароль роли. 21.12.2026 разрешённый синтетический live smoke Groq завершён: 4/4 PASS, 4 запроса без retries, оценка 0,00055677 USD. Guard/consent подтверждены компонентно и на изолированном PostgreSQL. [Отчёт](docs/SDD_VERIFICATION_REPORT.md#int-groq-001-и-app-guard-001--проверка-21122026). I-SEC открыт, APP-AGENT-001 готова к разработке на контрактах и fixtures.
+[Третья волна MAIN](docs/SDD_VERIFICATION_REPORT.md#третья-волна-main-2425-ноября-2026) добавила проверки прикладных компонентов и [локального доступа](docs/LOCAL_ADMIN.md). INT-GROQ-001, APP-GUARD-001, APP-MEM-001, APP-EXPORT-001, APP-UI-001, APP-GRAPH-001 и APP-AIR-001 остаются в работе до соответствующей интеграционной приёмки. APP-CHAT-001 выполнена. Для локального входа в продуктовый PostgreSQL остаётся необходим действующий пароль роли. 21.12.2026 разрешённый синтетический live smoke Groq завершён: 4/4 PASS, 4 запроса без retries, оценка 0,00055677 USD. Guard/consent подтверждены компонентно и на изолированном PostgreSQL. [Отчёт](docs/SDD_VERIFICATION_REPORT.md#int-groq-001-и-app-guard-001--проверка-21122026). I-SEC открыт, APP-AGENT-001 готова к разработке на контрактах и fixtures. 22.12.2026 компонентный bounded flow APP-AGENT-001 реализован и проверен на изолированном PostgreSQL/mock providers (202 PASS в целевом наборе); [отчёт](docs/SDD_VERIFICATION_REPORT.md#app-agent-001--проверка-22122026). I-SEC и I-AGENT остаются открыты.
 
 ### DAG миграции и интеграционной готовности
 
@@ -223,6 +223,7 @@ G-TEST, G-EXTERNAL и G-FINAL задают приёмку, пока подгот
 
 ### APP-AGENT-001 — Patent Research Assistant
 
+- **Компонентная реализация.** [Спецификация](docs/specs/APP-AGENT-001.md). Worker исполняет явный профиль Planner → FROZEN Hybrid/Hybrid Graph → exact snapshot → Analyst/QA через существующие Guard и Groq adapter. Проверка на изолированном PostgreSQL и mock providers описана в [отчёте](docs/SDD_VERIFICATION_REPORT.md#app-agent-001--проверка-22122026). Реальный пользовательский runtime, I-SEC и I-AGENT остаются на интеграционной приёмке.
 - **Цель.** Встроить принятую агентную стратегию в существующие Planner, Analyst и jobs.
 - **Файлы.** `src/app/services/analysis_run.py`, `src/app/services/analyst.py`, tool contracts, `src/app/workers/`, `prompts/`, unit/contract tests.
 - **Приёмка и тесты.** Идея → Planner → Frozen Hybrid Graph или Hybrid → exact evidence → Groq Analyst/QA с проверяемыми источниками. Один bounded flow, partial/insufficient evidence, consent, error/degradation. Вопрос о сохранённом источнике использует snapshot. Проверить лимиты, отмену, lease fencing, fallback и атомарный replay. Расширенная стратегия RES-AGENT-001 P1.
