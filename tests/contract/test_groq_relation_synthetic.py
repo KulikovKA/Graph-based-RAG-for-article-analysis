@@ -154,5 +154,5 @@ def test_mock_smoke_has_four_profiles_one_shared_budget_and_no_retries(monkeypat
     output = capsys.readouterr().out
     assert output.count("PASS ") == 4 and "MOCK: requests=4" in output
     assert "known_input_tokens=40" in output and "known_output_tokens=20" in output
-    assert "known_estimated_usd=0.00000900" in output
+    assert "known_estimated_usd=0.0000140" in output
     assert "unknown_usage_attempts=0" in output and "tariff_version=groq-models-" in output

@@ -185,3 +185,37 @@ Windows и Docker используют разные часы. Исходный P
 | Terra 6, airgraph | APP-GRAPH-001, APP-AIR-001 и регрессии APP-CHAT-001 | 2 / 1 | **PASS** version scope, QA/ACK целевого поколения, неизменённая страница, CAS; живые адаптеры **BLOCKED** |
 
 Открыты I-RES, I-KG, I-CORPUS, I-AIR, I-SEC, I-AGENT, I-MEM, I-UI, I-EVAL, I-OBS, I-LR, G-MVP, G-TEST, G-EXTERNAL и G-FINAL. Продолжение живой проверки зависит от подтверждённого пароля PostgreSQL, доступного ключа Groq и верифицированных снимков I-KG/I-CORPUS. Значения паролей, ключей и пользовательское содержимое в отчёт и коммиты не входят.
+
+## INT-GROQ-001 и APP-GUARD-001 — проверка 21.12.2026
+
+База кода `dec3acb687baaf496673f2a80bd78280a1861199`. Контракты [INT-GROQ-001](specs/INT-GROQ-001.md), [APP-GUARD-001](specs/APP-GUARD-001.md), [LLM_CONTRACTS](LLM_CONTRACTS.md), [SECURITY](SECURITY.md), ADR-011/014. Версии синтетических промптов: `planner_v3`, `analyst_v4`, `narrative_synthetic_v1`, `relation_classifier_synthetic_v1`, уведомление `groq_context_v1`. Использованы встроенные fixtures smoke и тестов, без корпуса и пользовательских данных.
+
+По [каталогу моделей](https://console.groq.com/docs/models), [карточке модели](https://console.groq.com/docs/model/openai/gpt-oss-20b), [Structured Outputs](https://console.groq.com/docs/structured-outputs) и [Reasoning](https://console.groq.com/docs/reasoning), на 21.12.2026 `openai/gpt-oss-20b` доступна в production, поддерживает JSON Schema (best effort и strict), tool use, reasoning low/medium/high; контекст 131072, completion до 65536. Синтетический профиль использует best effort с локальной валидацией и пределом 512 output tokens, Analyst — low, остальные — default. Публичный тариф 0,17 USD/млн input и 0,36 USD/млн output закреплён в `config/groq.example.yaml` и проверке `groq_runtime.py` как `groq-models-2026-12-21`. Обновлено ожидаемое значение в существующем тесте. Стоимость расчётная по usage и этому тарифу; счёт провайдера не проверялся.
+
+| Критерий | Результат |
+| --- | --- |
+| GROQ-1–5, GROQ-7 | **PASS** компонентно: модель/схема, ошибки, 429/5xx, deadline/cancel, общий резерв, учёт неизвестного usage и retries. |
+| GROQ-6 Planner, Analyst, Narrative, Relation Classifier | **PASS** live: четыре типизированных результата, включая ожидаемую метку синтетической пары. Проверка доступности и контракта; качество рабочего анализа и калибровка не измерялись. |
+| GUARD-1–5, GUARD-7 | **PASS** компонентно: запрет без согласия до создания провайдера и HTTP, минимизированная синтетика, закрытые DTO/allowlist, injection/SSRF/SQL/Cypher, scope/evidence, canary, отзыв/regrant, поздний результат, общие лимиты. Реальный Groq-адаптер использован с MockTransport. |
+| GUARD-6, GUARD-7 consent API | **PASS** на изолированном PostgreSQL 17.11 с FastAPI TestClient: owner/run scope, Origin/CSRF, сохранение при пересоздании API, отзыв, каскад удаления, cancel/disconnect; браузерные fixtures desktop/mobile — 6 PASS. |
+
+| Метрика smoke | MOCK | LIVE |
+| --- | ---: | ---: |
+| Успешные роли | 4/4 | 4/4 |
+| Запросы (retries 0) | 4 | 4 |
+| Резерв токенов / предел | 9990 / 50000 | 9990 / 50000 |
+| Резерв USD / предел | 0,00208742 / 0,02 | 0,00208742 / 0,02 |
+| Известный input/output usage | 40 / 20 | 2013 / 596 |
+| Расчётная стоимость USD | 0,0000140 | 0,00055677 |
+| Попытки с неизвестным usage | 0 | 0 |
+
+Команды и результаты (Windows, Python 3.11.9, `.venv`):
+
+- `graphify query "Groq adapter groq_runtime live smoke Planner Analyst Narrative Relation Classifier Guard consent budget" --budget 5000` — найдены адаптер, runtime, smoke и Guard; `graphify query "ConsentAuthority synthetic_check SyntheticGuardPort GroqProvider" --budget 1500 --depth 1` — уточнены границы и тесты consent. Затем прочитаны исходники и контракты для проверки деталей, отсутствующих в усечённой выдаче. В `AGENTS.md` объединены повторяющиеся правила, бюджет по умолчанию 3000. `graphify update .` — **PASS**, 7908 узлов, 18898 рёбер; 258 файлов без поддерживаемого extractor пропущены.
+- `python scripts/smoke_groq_synthetic.py` — **PASS**, 4/4 mock. `python scripts/smoke_groq_synthetic.py --live` — **PASS**, один запуск с `GROQ_API_KEY`, переданным только в окружении дочернего процесса из согласованного защищённого источника. Проверены три разрешённых источника; непустой ключ был только в исходном RESEARCH `.env`. Значение не выводилось. Запросов к API моделей для preflight не было.
+- `python -m pytest -o addopts= -q -p no:cacheprovider tests/contract/test_groq.py tests/contract/test_groq_runtime.py tests/contract/test_groq_relation_synthetic.py tests/security/test_guard.py tests/contract/test_inference.py tests/unit/test_relation_classifier.py tests/contract/test_external_consent.py --tb=short -ra` — **77 PASS** (из них 5 consent API), 1 предупреждение Starlette. Для 5 API-тестов использован одноразовый loopback-контейнер `postgres:17.11-bookworm` с tmpfs и синтетическими credentials; остановлен после прогона. Первый прогон до корректировки ожидаемой стоимости — 71 PASS, 1 FAIL (старый тариф).
+- `npm ci --prefer-offline --no-audit --no-fund`, `npm run test:e2e -- external-consent.spec.ts` (из `frontend/`, CI=1) — **6 PASS**, fixtures.
+- `python -m ruff check src/app/integrations/groq.py src/app/integrations/groq_runtime.py src/app/services/guard.py src/app/services/guard_consent.py src/app/api/routes/consent.py scripts/smoke_groq_synthetic.py tests/contract/test_groq.py tests/contract/test_groq_runtime.py tests/contract/test_groq_relation_synthetic.py tests/contract/test_external_consent.py tests/security/test_guard.py` — **PASS**.
+- `python -m mypy --follow-imports=silent src/app/integrations/groq.py src/app/integrations/groq_runtime.py src/app/services/guard.py src/app/services/guard_consent.py src/app/api/routes/consent.py` — **PASS**, 5 файлов. `python -m mypy src` — **FAIL**, 589 ошибок в 22 файлах, в том числе типизация SCV2/article_delta и отсутствующие зависимости. Исправление вне текущих карточек.
+
+**Готовность APP-AGENT-001:** можно начинать независимую разработку bounded orchestration на версиях DTO, frozen retrieval и синтетических provider/tool ports. INT-GROQ-001 и APP-GUARD-001 остаются в работе. I-SEC открыт: требуется защищённое подключение рабочего маршрута с реальной серверной authority, минимизацией/редакцией, scoped tools, эксплуатационным бюджетом и end-to-end негативными проверками, включая настройки хранения данных, квот и разрешений проекта Groq. I-AGENT, I-EVAL и I-OBS открыты. **NOT RUN** живой Guard → Groq (четыре разрешённых запроса потрачены на существующий smoke), рабочий worker без локальной LLM, Agent/Extractor/Judge, сравнение/калибровка Relation Classifier, полный benchmark, Compose, расширенные frontend lint/typecheck/build/unit. Откат поддерживается действующим локальным runtime; публичный профиль и графовые модели сохранены.

@@ -69,16 +69,16 @@ def load_synthetic_profile(path: Path) -> tuple[dict[str, GroqRole], dict[str, G
             )
         price = profile["prices"][MODEL]
         if (
-            Decimal(price["input_per_million"]) != Decimal("0.075")
-            or Decimal(price["output_per_million"]) != Decimal("0.30")
+            Decimal(price["input_per_million"]) != Decimal("0.17")
+            or Decimal(price["output_per_million"]) != Decimal("0.36")
             or price["currency"] != "USD"
             or price["source"] != "https://console.groq.com/docs/models"
-            or price["version"] != "groq-models-2026-11-24"
+            or price["version"] != "groq-models-2026-12-21"
         ):
             raise ValueError
         return roles, {
             MODEL: GroqPrice(
-                Decimal("0.075"), Decimal("0.30"), "USD", price["source"], price["version"]
+                Decimal("0.17"), Decimal("0.36"), "USD", price["source"], price["version"]
             )
         }
     except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError, ArithmeticError):

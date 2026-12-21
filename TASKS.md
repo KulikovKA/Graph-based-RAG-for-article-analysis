@@ -17,13 +17,13 @@
 | INT-KG-001 | INTEGRATION | P0 | — | граф VERIFIED / STAGED, restore Corpus200, add-only Corpus205 и partial replay PASS; I-CORPUS открыт |
 | CORPUS-001 | INTEGRATION | P0 | INT-KG-001 | PG/Qdrant/FP64 VERIFIED / STAGED, restore Corpus200, add-only Corpus205 и partial replay PASS; I-CORPUS открыт |
 | INT-RET-001 | INTEGRATION | P0 | CORPUS-001 | /1–3 IMPLEMENTED / TESTED. V7 pilot 9/9 A2, 18/18 контекстов. I-KG открыт |
-| INT-GROQ-001 | INTEGRATION | P0 | — | в работе |
+| INT-GROQ-001 | INTEGRATION | P0 | — | в работе; live smoke 4/4 PASS, I-SEC и рабочий профиль открыты |
 | INT-LR-001 | INTEGRATION | P1 | INT-RET-001, TEST-001 (MVP) | ожидает retirement после G-MVP и backup |
 | APP-CHAT-001 | APPLICATION | P0 | — | выполнено |
-| APP-GUARD-001 | APPLICATION | P0 | — | в работе |
+| APP-GUARD-001 | APPLICATION | P0 | — | в работе; consent и Guard/Groq на PostgreSQL/MockTransport PASS, I-SEC открыт |
 | APP-AIR-001 | APPLICATION | P0 | INT-RET-001 | /1–2 IMPLEMENTED / TESTED. Реальный pilot Corpus205, два повтора и partial replay PASS; I-AIR открыт |
 | APP-MEM-001 | APPLICATION | P0 | — | в работе |
-| APP-AGENT-001 | APPLICATION | P0 | — | ожидает |
+| APP-AGENT-001 | APPLICATION | P0 | — | готова к независимой разработке на контрактах и fixtures; пользовательский Groq до I-SEC закрыт |
 | APP-GRAPH-001 | APPLICATION | P0 | — | в работе |
 | APP-UI-001 | APPLICATION | P0 | — | в работе |
 | APP-EXPORT-001 | APPLICATION | P0 | — | в работе |
@@ -53,7 +53,7 @@
 
 Подзадачи принадлежат существующим карточкам. Их критерии V1–V9, порядок M1–M5, фиксированные 9 CALIBRATION ID и 18 context digests приведены в [MAIN-INT-002](docs/MAIN_INT_002.md). Можно заранее готовить компонентные fixtures и API/guard/UI contracts. Семь этапов определяют последовательность реального соединения. P1 и legacy retirement не блокируют MVP. Corpus500, NPU, расширенная мультиагентность и дополнительные retrieval benchmark в P0 не входят.
 
-[Третья волна MAIN](docs/SDD_VERIFICATION_REPORT.md#третья-волна-main-2425-ноября-2026) добавила проверки прикладных компонентов и [локального доступа](docs/LOCAL_ADMIN.md). INT-GROQ-001, APP-GUARD-001, APP-MEM-001, APP-EXPORT-001, APP-UI-001, APP-GRAPH-001 и APP-AIR-001 остаются в работе до соответствующей интеграционной приёмки. APP-CHAT-001 выполнена. Для локального входа в продуктовый PostgreSQL остаётся необходим действующий пароль роли. Для live smoke Groq нужен ключ в защищённом окружении.
+[Третья волна MAIN](docs/SDD_VERIFICATION_REPORT.md#третья-волна-main-2425-ноября-2026) добавила проверки прикладных компонентов и [локального доступа](docs/LOCAL_ADMIN.md). INT-GROQ-001, APP-GUARD-001, APP-MEM-001, APP-EXPORT-001, APP-UI-001, APP-GRAPH-001 и APP-AIR-001 остаются в работе до соответствующей интеграционной приёмки. APP-CHAT-001 выполнена. Для локального входа в продуктовый PostgreSQL остаётся необходим действующий пароль роли. 21.12.2026 разрешённый синтетический live smoke Groq завершён: 4/4 PASS, 4 запроса без retries, оценка 0,00055677 USD. Guard/consent подтверждены компонентно и на изолированном PostgreSQL. [Отчёт](docs/SDD_VERIFICATION_REPORT.md#int-groq-001-и-app-guard-001--проверка-21122026). I-SEC открыт, APP-AGENT-001 готова к разработке на контрактах и fixtures.
 
 ### DAG миграции и интеграционной готовности
 
@@ -168,6 +168,8 @@ G-TEST, G-EXTERNAL и G-FINAL задают приёмку, пока подгот
 
 ### INT-GROQ-001 — Генеративные роли через Groq
 
+- **Синтетический live smoke PASS (21.12.2026).** openai/gpt-oss-20b, 4/4 роли, 4 запроса без retries, 2013/596 input/output tokens, оценка 0,00055677 USD при резерве 0,00208742 USD. Тариф обновлён до 0,17/0,36 USD за миллион токенов. [Проверка](docs/SDD_VERIFICATION_REPORT.md#int-groq-001-и-app-guard-001--проверка-21122026). Открыты рабочее подключение, калибровка классификатора, дополнительные роли и I-SEC/I-AGENT/I-OBS.
+
 - **Цель.** Сохранить проверенный lifecycle результата при переходе на внешний генеративный API.
 - **Файлы.** `src/app/domain/inference.py`, адаптер Groq в `src/app/integrations/`, `src/app/workers/bootstrap.py`, `eval/judge.py`, `config/models.yaml`, `prompts/`, `compose.yaml`, `tests/contract/test_inference.py`.
 - **Приёмка и тесты.** Роли и capabilities настраиваются, JSON валидируется. Проверить 429/backoff, deadline/cancel/late reply, общий бюджет, usage и происхождение стоимости. Smoke каждой роли только на разрешённых тестовых входах. Отдельно проверить relation classifier и narrative. Целевая сборка работает без локального генеративного endpoint; embeddings и reranker версионируются независимо.
@@ -195,6 +197,8 @@ G-TEST, G-EXTERNAL и G-FINAL задают приёмку, пока подгот
 - **Приёмка и тесты.** Два аккаунта и независимые чаты. Rename/delete проверяют владельца и CSRF. Проверить удаление с активным run, отзыв кэша, запрет поздней записи и доступность разрешённых общих документов.
 
 ### APP-GUARD-001 — Политики доверия и защита данных
+
+- **Компонентная проверка PASS (21.12.2026).** API/consent на изолированном PostgreSQL, Guard/Groq с MockTransport, браузерный consent на fixtures. Проверены отказ до HTTP, scoped consent, отзыв/отмена, типизированный результат, единый бюджет Groq с retries. [Проверка](docs/SDD_VERIFICATION_REPORT.md#int-groq-001-и-app-guard-001--проверка-21122026). I-SEC открыт до защищённого рабочего маршрута и проверки настроек провайдера.
 
 - **Цель.** Обнаруживать prompt injection, защищать контекст, инструменты и передачу в Groq.
 - **Файлы.** `src/app/api/`, `src/app/services/`, `src/app/integrations/`, `frontend/src/`, `docs/SECURITY.md`, `tests/security/`.
