@@ -135,3 +135,19 @@ Neo4j получает только дополнительный `CanonicalTechn
 **Решение.** Стандартизировать четыре режима evaluation на общем наборе, Judge через Groq и ручной аудит. MLflow хранит безопасные манифесты и метрики в RESEARCH. В основном приложении наблюдаемость покрывает обычные запросы и Airflow без приватного текста.
 
 **Последствия.** Окончательный план и рабочий [backlog](../TASKS.md) заменяют scope раннего baseline. Публикация требует фактических результатов, откалиброванных метрик и проверок security/recovery. [Evaluation](EVALUATION.md)
+
+## ADR-018 — Миграция готового Corpus200 и профиля H4
+
+**Статус:** принято владельцем 18.12.2026 (планирование MAIN-INT-002). Изменяет initial corpus и последовательность переноса ADR-013–017. Предыдущий MAIN-INT-001 сохраняет исторические наблюдения и исходный протокол алгоритмического паритета.
+
+**Решение.** Готовый Corpus200 COMP-RET-012, RESEARCH `9ae7ec99149d9c1b49a9a27ad52361895dfed8b2`, становится initial MAIN KB. Мигрировать exact graph payload, каталог/lineage, source documents/revisions, 271 chunk и совместимые raw embeddings. Сохранить исходные RELEX keys, triad types и provenance. No rebuild/re-embed для обработанного snapshot. Source живёт в общем MAIN/RESEARCH Neo4j physical volume, поэтому целевой product store физически отдельный. PostgreSQL, Qdrant (новая E5 384 collection) и Redis остаются текущими. Lossless FP64 matrices в MAIN-managed bundle сохраняют exact CPU cosine. Переиспользовать готовый E5 ONNX, Hy-MT3 Q4_K_M native Windows Vulkan и C2. FROZEN Hybrid Graph основной, Hybrid быстрый/резервный. Runtime не зависит от RESEARCH checkout, scripts и cache. Groq за существующим inference contract, FastAPI + React, чат/queue/SSE, Airflow/MLflow. E3/RelEx/ER/SCV2 запускаются только для новых/изменённых документов.
+
+**Последствия.** Source graph и namespace остаются защищены. New staged generation, exact mapping, backup/read-back, idempotency, both ACK и атомарный rollback-ready switch после V1–V9. Старый MAIN graph/Qwen index/LightRAG выводятся отдельно после успешной миграции; общий source Neo4j volume не удаляется. Исторический PG evidence остаётся доступен. MVP оценка включает 9 зафиксированных CALIBRATION ID × 2 profiles и малый пилот ответов с ручным аудитом, не новый benchmark качества. Четыре режима с новым исследовательским сравнением, расширенная агентная стратегия, EPO/fulltext, NPU, Corpus500, highload — вне обязательных условий MVP. [MAIN-INT-002](MAIN_INT_002.md) · [TASKS](../TASKS.md) · [FINAL_PROJECT_PLAN](FINAL_PROJECT_PLAN.md).
+
+## ADR-019 — Database-native Shared Concepts V2 и Corpus200
+
+**Статус:** решение владельца 18.12.2026, SCV2-STORAGE-001. Уточняет ADR-018 (хранение и публикация).
+
+PG является durable источником исходных FP64, профилей/окон, EE pairs, active/retired version counters, blocked CC и ledger. Активные concepts/memberships/scores/sums находятся в отдельной Neo4j MAIN. Qdrant хранит 271 dense vector и 8425 named Name/Context points, versioned FP32 с stable mapping. Файловый каталог исключён из рабочего процесса SCV2, исходный catalog и graph hashes остаются provenance. Алгоритм, пороги, порядок EE/EC/CC и exact CPU сохраняются. Диагностическая история не сохраняется в каждом новом поколении.
+
+Один writer, PG advisory reader leases, durable pending и replay изменённых строк. Public switch следует I-CORPUS, I-KG и остальным gate ADR-018; rollback staging блокирует candidate, legacy endpoints/pointers остаются доступны. [SPEC](specs/SCV2-STORAGE-001.md) · [Отчёт](validation/SCV2-STORAGE-001/README.md).

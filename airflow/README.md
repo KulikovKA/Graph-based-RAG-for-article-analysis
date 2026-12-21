@@ -1,4 +1,8 @@
-﻿# APP-AIR-001: контур на подставных портах
+﻿# APP-AIR-001 — продуктовый инкремент
+
+С APP-AIR-001/2 доступен opt-in маршрут SCV2 в том же DAG `public_corpus_increment`. Для scheduler предусмотрен `compose.product-increment.yaml`, отдельное Python-окружение моделей и постоянный checkpoint volume. Базовый tracking Compose остаётся с отключёнными портами. Запуск владельцем, проверка и ограничения описаны в [отчёте APP-AIR-001](../docs/validation/APP-AIR-001/README.md).
+
+## Исторический контур на подставных портах
 
 DAG `public_corpus_increment` имеет ежедневное расписание, но не подключён к рабочим
 сервисам: `configured_ports()` всегда завершается ошибкой. Пользовательский `dag_run.conf`

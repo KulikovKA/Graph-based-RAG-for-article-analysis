@@ -1,5 +1,49 @@
 # INT-RET-001 — Shared Concepts V2 и поиск по русскоязычным запросам
 
+## INT-RET-001/3 — упаковка и закрытая приёмка V7
+
+Источник — MAIN_INT_001/002 §5 и V7, COMP-RET-012, comparison/adapters.py::pack (0743a4d), comp_ret_004_evaluation.window_references (9ae7ec9). Подключение только по явному вызову CandidateRetrievalService.search_frozen. Без изменений публичного маршрута, DDL, записей в БД, новых generation и фоновой индексации. Откат — не вызывать этот метод. Для приёмки разрешены только девять закреплённых вопросов по двум профилям.
+
+| Дано | Когда | Тогда / проверка |
+| --- | --- | --- |
+| RRF по уникальным документам | Упаковка | Первые 20, первое окно, E5 без special tokens и усечения, бюджет 8192, исходные префиксы, последний допустимый token offset. Проверки границы, Unicode, повторов и пустого списка |
+| Выбранный профиль и generation | Чтение до сборки snapshot | Единый lease, проверка IndexMember, ревизии, родительского SHA и срезов. Абсолютные offsets в references, относительные в EvidencePackItem. Одно окно можно связать с несколькими исходными chunks без дублирования контекста |
+| Ограниченный LLM prompt | Полный framing превышает лимит | Явный отказ без изменения текста. Отдельный счётчик модели |
+| Недоступность графа | Есть явное разрешение | Degraded Hybrid с причиной. Ошибка identity, данных, C2 или revision не допускает fallback. Ключ scoped cache зависит от владельца, чата, generation, версий, профилей и запроса. Записи личных результатов в кэш не выполняются |
+| 9 ID CALIBRATION × 2 | Read-only smoke | При совпадении A2 и архивного EN общий расчёт от одинакового входа. При расхождении полный маршрут FAIL, отдельно проверить архивный EN. Для каждой пары сверить SHA-256 упорядоченных references, токены, текст, ревизии и источник. Gold и holdout не участвуют |
+
+V7 ограничен проверкой retrieval. I-KG, V8/V9, переключение и публичный E2E требуют отдельного решения.
+
+## INT-RET-001/2 — FROZEN retrieval до packing
+
+Основание — [MAIN_INT_002 §5](../MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление), RESEARCH 9ae7ec99149d9c1b49a9a27ad52361895dfed8b2, COMP-RET-012, retrieval_profiles_frozen.json, MAIN 7cd7465. Только автономный src/app/frozen, локальный runner, тесты. Вход — вопрос, язык en/ru и явный профиль. Выход — generation, профили, статус, каналы, trace linking/paths/evidence, полный RRF с первым окном и PG mapping. Без публичного DTO, DDL, переключения worker, packing и legacy. Откат — не подключать адаптер.
+
+| Дано | Когда | Тогда / проверка |
+| --- | --- | --- |
+| Corpus200 STAGED | Любой поиск | Storage.reader до последнего чтения, кэш индексов ограничен generation, без пользовательского текста. PG FP64, Qdrant metadata без ANN. Pending/чужая generation блокируют чтение |
+| Hybrid | Повторы, равные scores или пустые списки | BM25 по всем chunks (NFKC, casefold, >0), Dense FP64 ≥0.80, до 200 каждый, сортировка по score DESC и ID ASC. Нет NER/linking. Пустая выдача допустима |
+| Hybrid Graph | Английский текст после H4 | E3 0.15, S1, C1 Name ≥0.80, alpha 0.50, 10/mention, stable merge 32. Neo4j FIFO A без seed_fair, 5/50/1000/200/10 с. Policy C top100 → первые 50 → 200 уникальных валидных окон. Проверить направление, namespace, revision, offsets и source IDs |
+| Два канала | Fusion | RRF K30 по уникальным документам без разрывов, первое окно первого канала сохраняется. BM25:Dense 1:1 или Graph:Dense 0.25:1. При равенстве document_id ASC |
+| Отказ графа или тайм-аут | Запрос Graph | Ошибка по умолчанию, только явное разрешение даёт degraded Hybrid с причиной. Пустой валидный Graph остаётся Graph. C2 и ошибки базового чтения не обходятся |
+| Эталон FROZEN | Read-only parity runner | Сравнить IDs, порядок, provenance и scores без округления. Несовпадение или отсутствие эталона не считается PASS |
+
+Unit и synthetic integration отдельно от owner parity. /3 отвечает за 8192, 18 digests и сквозную приёмку.
+
+## INT-RET-001/1 — автономный H4
+
+Основание — [MAIN-INT-002 §5](../MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление), RESEARCH 9ae7ec99149d9c1b49a9a27ad52361895dfed8b2, COMP-RET-011/012, config/retrieval_profiles_frozen.json. Подзадача ограничена адаптерами src/app/h4, зависимостями, закрытым smoke и тестами. Без миграций, публичных DTO, переключения worker, изменений данных, алгоритмов поиска и packing. Откат — остановить сервис и отключить экспериментальный клиент.
+
+| Дано | Когда | Тогда / проверка |
+| --- | --- | --- |
+| Общий registry и lock | Старт процесса | Локальные файлы проверены по SHA-256, ошибка версии или повреждение блокируют загрузку. Одна сессия на модель на экземпляр worker |
+| Синтетический EN | Подготовка запроса | Без HTTP, E3 0.15 с точными offsets, E5 B1 CPU EP 384D. Сравнение с B0 torch FP32 по COMP-RET-011, min cosine ≥ 0.99999, max L2 ≤ 0.002 |
+| Синтетический RU | Вызов из Docker через host.docker.internal | Только фиксированный перевод, bearer и loopback, первый ответ C2. На Windows подтверждены буфер Vulkan и 33/33. A0 только явный degraded режим с отдельным выбором клиента и сервера |
+| Пустой ввод, invalid C2, отказ, timeout, неверный токен, чужой маршрут, частичный offload | Обработка запроса | Явная ошибка без подмены текста, повторов и скрытого переключения. Unit и smoke без вывода текста и ключей |
+
+Windows и Linux smoke фиксируют версии, устройство, RAM и метрики отдельно. I-KG и V5/V7 остаются открыты до следующих блоков.
+
+> **Историческая SPEC прежнего переходного профиля.** После ADR-018 действующий целевой профиль — COMP-RET-012: Hybrid Graph (Graph+Dense) и Hybrid (BM25+Dense), exact FP64, E5 CPU ONNX, Hy-MT3 Vulkan/C2, 8192 E5 tokens и 20 документов на migrated Corpus200. Прежняя реализация top-5/Marian и runtime checkout остаётся свидетельством своего объёма. Текущая SPEC выше следует [MAIN-INT-002](../MAIN_INT_002.md#5-h4-retrieval-и-дальнейшее-обновление) и V5/V7. Прежние доказательства сохранены. Запрет прежней SPEC на перенос Corpus200 и готовых моделей замещён решением владельца. Новое source/index generation, rollback и standalone обязательны.
+
 Источник алгоритмов — RESEARCH `7dea1803d8e499d70fe70a568188cbac18146a98`, штатный `scripts/search_shared_concepts_v2.py` и `config/shared_concepts_v2_search.json` (`a5a9030`). Из статусов источника следует отдельная приёмка FIFO BFS A200 и сохранение действующих baseline GLiNER/Linking/Reranking. Перенос использует исходные функции RESEARCH в закреплённом checkout. Существующие профиль MAIN, dense, lexical и document rerank сохраняются. Откат — отключение канала Shared Concepts V2 и/или переводчика. Миграция баз, перестроение графа и индексов, перенос весов и изменение корпуса исключены.
 
 | Критерий | Given / When / Then | Проверка |
@@ -13,3 +57,7 @@
 | EV-1 | Закреплённые 30 исходных вопросов и их русские пары проходят один и тот же поисковый адаптер. Recall@K, MRR, HitRate@K, latency и RAM вычисляются по разметке без генеративного оценщика. Короткий режим ограничивает количество пар. | Unit метрик и короткий режим. Полный прогон отложен по условию задачи. |
 
 **Границы реализации.** `integrations` содержит адаптер RESEARCH и заменяемый `TranslationProvider`, `services` включает `shared_concepts_v2` в общий поиск, `analysis_run` готовит поисковый запрос и сохраняет владельческий snapshot, `runs` читает проекцию V2 из сохранённого run. Benchmark запускается отдельной командой через тот же адаптер. Настройки и read-only mounts описаны в [инструкции запуска](../validation/INT-RET-001/README.md). При неполном совпадении между MAIN и V2 сохраняются provenance V2 и имеющийся evidence pack. I-KG, I-UI, I-EVAL и release gates остаются открыты до проверки соответствующих стендов.
+
+### Уточнение SCV2-STORAGE-001
+
+После owner verification использовать независимую MAIN Neo4j и PostgreSQL SCV2 state, `Storage.reader()` на весь retrieval (включая graph traversal и dense reads) и упорядоченные `database.dense_rows(session)` с FP64. Qdrant — постоянные versioned FP32 проекции, exact CPU ranking сохраняется. Публикация нового SCV2 state блокирует новые leases до завершения или восстановления pending update. Полный runtime switch и FROZEN retrieval parity остаются в INT-RET-001. [SPEC](SCV2-STORAGE-001.md).

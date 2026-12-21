@@ -1,0 +1,36 @@
+# Подключается только при контролируемом запуске product SCV2.
+services:
+  airflow-scheduler:
+    image: article-tracking-airflow-product:2.11.0
+    build:
+      context: .
+      dockerfile: docker/tracking/Dockerfile.airflow-product
+    environment:
+      PUBLIC_SCV2_ENABLED: ${PUBLIC_SCV2_ENABLED:-0}
+      PUBLIC_SCV2_QUERY: ${PUBLIC_SCV2_QUERY:-}
+      PUBLIC_SCV2_IDS: ${PUBLIC_SCV2_IDS:-}
+      PUBLIC_SCV2_MAX_ARTICLES: ${PUBLIC_SCV2_MAX_ARTICLES:-5}
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+      PRODUCT_PG_USER: ${POSTGRES_USER:-article_app}
+      PRODUCT_PG_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      PRODUCT_PG_DB: ${POSTGRES_DB:-article_analysis}
+      SCV2_NEO4J_PASSWORD: ${SCV2_NEO4J_PASSWORD:?Set SCV2_NEO4J_PASSWORD}
+      SCV2_QDRANT_API_KEY: ${SCV2_QDRANT_API_KEY:-}
+      H4_SHARED: /models/shared
+      H4_E5: /models/e5
+      HF_HUB_OFFLINE: "1"
+    volumes:
+      - ./src/app:/opt/product/src/app:ro
+      - ./config:/opt/product/config:ro
+      - ${SCV2_SHARED_MODELS:?Set SCV2_SHARED_MODELS}:/models/shared:ro
+      - ${SCV2_E5_MODELS:?Set SCV2_E5_MODELS}:/models/e5:ro
+      - product_progress:/opt/product-progress
+    networks: [tracking, product-backend]
+    cpus: 4
+    mem_limit: 10g
+networks:
+  product-backend:
+    external: true
+    name: article-analysis_backend
+volumes:
+  product_progress:

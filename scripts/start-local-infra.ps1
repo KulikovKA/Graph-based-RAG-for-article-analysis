@@ -51,7 +51,11 @@ foreach ($service in @('airflow-db-provision', 'airflow-init', 'mlflow-db-provis
 }
 Invoke-Compose ($main + @('config', '--quiet'))
 Invoke-Compose ($tracking + @('config', '--quiet'))
-Invoke-Compose ($main + @('up', '-d', '--no-recreate', '--no-build', 'postgres', 'redis', 'neo4j', 'qdrant', 'qdrant-local-proxy', 'postgres-local-proxy', 'redis-local-proxy', 'redis-insight', 'neo4j-browser-proxy', 'neo4j-bolt-proxy'))
+Invoke-Compose ($main + @('up', '-d', '--no-recreate', '--no-build', 'postgres', 'redis', 'neo4j', 'qdrant', 'qdrant-local-proxy', 'redis-local-proxy', 'redis-insight', 'neo4j-browser-proxy', 'neo4j-bolt-proxy'))
+Invoke-Compose ($main + @('up', '-d', '--no-deps', 'postgres-local-proxy'))
+if (& docker ps -q --filter 'name=^/article-analysis-neo4j-main-1$') {
+    Invoke-Compose ($main + @('up', '-d', '--no-deps', 'neo4j-main-local-proxy'))
+}
 # Запускаем только уже созданные контейнеры без зависимостей, bootstrap и scheduler.
 foreach ($service in @('airflow-db', 'mlflow-db', 'airflow-webserver', 'mlflow')) {
     $running = & docker inspect --format '{{.State.Running}}' $trackingContainers[$service]
