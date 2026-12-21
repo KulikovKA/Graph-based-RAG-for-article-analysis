@@ -9,7 +9,7 @@ import unicodedata
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
@@ -41,6 +41,11 @@ from app.storage.models import (
     IndexMember,
     SourceDocument,
 )
+
+if TYPE_CHECKING:
+    from app.frozen.search import FrozenSearch
+    from app.services.frozen_context import FrozenContext
+    from app.services.memory_cache import ScopedStageCache
 
 MAX_QUERY_CHARS = 2000
 MAX_SUBQUERIES = 8
@@ -231,6 +236,35 @@ class CandidateRetrievalService:
         self.lightrag = lightrag
         self.config = config or RetrievalConfig()
         self.shared_concepts = shared_concepts
+
+    @staticmethod
+    async def search_frozen(
+        engine: "FrozenSearch",
+        *,
+        question: str,
+        language: str,
+        profile: str,
+        generation_id: UUID,
+        owner_id: UUID,
+        conversation_id: UUID,
+        allow_hybrid: bool = False,
+        cache: "ScopedStageCache | None" = None,
+    ) -> "FrozenContext":
+        """Явный внутренний маршрут. Вызывающая сторона проверяет владельца чата."""
+        from app.services.frozen_context import retrieve
+
+        return await asyncio.to_thread(
+            retrieve,
+            engine,
+            question,
+            language,
+            profile,
+            generation_id,
+            owner_id,
+            conversation_id,
+            allow_hybrid,
+            cache,
+        )
 
     async def search(
         self,

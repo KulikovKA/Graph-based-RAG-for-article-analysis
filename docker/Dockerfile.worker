@@ -24,4 +24,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && python -m pip install --no-cache-dir '.[inference,shared-concepts]'
 
+FROM worker-base AS worker-h4
+RUN python -m pip install --no-cache-dir '.[inference,h4,scv2-storage]' && python -m pip check
+CMD ["python", "-m", "app.h4.smoke", "cpu"]
+
 FROM worker-base AS worker

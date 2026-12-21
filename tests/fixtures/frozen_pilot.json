@@ -1,0 +1,47 @@
+[
+  {
+    "id": "x-c200-s10",
+    "ru": "Какой процент для событий повторной госпитализации в течение 30 дней при ХОБЛ исследование с акселерометрами сообщило в качестве точности по событиям?",
+    "en": "What percentage is for events of repeat hospitalization within 30 days in HOBL? A study using accelerometers reported the accuracy for these events as?"
+  },
+  {
+    "id": "x-c200-s101",
+    "ru": "Как изменились время жизни сети и доставка пакетов относительно LEACH в симуляции улучшенного выбора головного узла кластера LEACH?",
+    "en": "How have the network lifetime and packet delivery changed compared to LEACH in the simulation of improved head-node selection for the LEACH cluster?"
+  },
+  {
+    "id": "x-c200-s126",
+    "ru": "Какую предшествующую травму, по мнению автора, следует проработать, прежде чем по-настоящему учитывать разные точки зрения и делить лидерство с мирянами?",
+    "en": "According to the author, what prior trauma should be addressed before truly taking into account various perspectives and sharing leadership with laypeople?"
+  },
+  {
+    "id": "x-c200-ms-catboost-stack-pr",
+    "ru": "Как внешняя оценка по показателям точности и полноты отличалась от внутренней у ансамбля моделей педиатрического риска, в котором использовалась модель с лучшей годовой дискриминацией после обращения за неотложной помощью по поводу сердечной недостаточности?",
+    "en": "How did the external assessment based on indicators of accuracy and completeness differ from that within the pediatric risk model ensemble, which used a model with better annual discrimination after seeking emergency care for heart failure?"
+  },
+  {
+    "id": "x-c200-ms-lang-fractures",
+    "ru": "Какова была доля пациентов с переломами черепа в отдельной работе по структурированию диагностических отчётов на языке, для которого в эксперименте с TNM рака лёгкого наблюдалась более низкая точность по N и M?",
+    "en": "What was the proportion of patients with skull fractures in a separate study on structuring diagnostic reports in a language for which, in the lung cancer TNM experiment, lower accuracy was observed for N and M?"
+  },
+  {
+    "id": "x-c200-ms-linked-crosscountry-explainer",
+    "ru": "Какой метод объяснения авторы назвали более согласованным, чем его локальная альтернатива, в сравнении риска между независимыми странами, где испытывали лучший классификатор шестимесячной выживаемости после остановки сердца?",
+    "en": "Which explanation method did the authors find to be more consistent than its local alternative, in comparison with the risk between independent countries, where they used the best six-month survival classifier after cardiac arrest?"
+  },
+  {
+    "id": "x-c200-ma-codes-labels",
+    "ru": "Позволяет ли успех стратегии с кодированными входными данными в Сент-Этьене считать то же семейство кодов прямым доказательством документированных нежелательных явлений в повествовательных записях и какой контрпример ограничивает такой вывод?",
+    "en": "Does the success of the strategy with encoded input in Saint-Étienne constitute the same code family as direct evidence of documented undesirable phenomena in narrative records, and what counterexample limits such a conclusion?"
+  },
+  {
+    "id": "x-c200-ma-lasso-representation",
+    "ru": "Какое представление непрерывных предикторов ввели в отдельном эксперименте ранней оценки риска, где метод отбора с усадкой из 12-факторной модели для реанимации дополнили методом-обёрткой, и почему общий метод отбора не определяет это представление?",
+    "en": "What representation of continuous predictors was introduced in a separate early risk-assessment experiment, where the shrinkage selection method from a 12-factor model for resuscitation was supplemented by a wrapper method, and why does the overall selection method not define this representation?"
+  },
+  {
+    "id": "x-c200-ma-linked-coded-event-to-language-output",
+    "ru": "Подходит ли доля закодированных записей с явно указанными событиями в шведском исследовании извлечения данных для оценки частоты неверных назначений языковой модели, когда признаки и симптомы сопоставляются с клинической модификацией соответствующей редакции классификации?",
+    "en": "Is the proportion of encoded records with clearly indicated events suitable for a Swedish data extraction study to assess the frequency of incorrect assignments by the language model, when signs and symptoms are matched with the clinical modification of the corresponding version of the classification?"
+  }
+]

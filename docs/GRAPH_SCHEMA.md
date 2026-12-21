@@ -2,7 +2,7 @@
 
 Граф публикаций и патентов публичный; пользовательские идеи **не пишутся в общий граф**. Узел `Idea` и его `HAS_FEATURE` для UI формируются из конкретной `idea_version` в памяти запроса. Так исключается утечка между пользователями и бесконтрольное дублирование идей. `Applicant`/`Inventor` добавлять только при наличии source IDs; для научной работы использовать `Author`, а не смешивать авторов с изобретателями.
 
-Разделы «Узлы» и «Рёбра» описывают исходную схему основного приложения. Целевой перенос проверяется отдельно.
+Разделы «Узлы» и «Рёбра» описывают legacy схему основного приложения, которая сохраняется для rollback и исторических записей. По [MAIN-INT-002](MAIN_INT_002.md) целевой граф — точный V2 Corpus200 в отдельной физической Neo4j. Утверждённая схема migration приведена ниже.
 
 ## Узлы
 
@@ -28,6 +28,21 @@ UI allowlist: Idea, IdeaFeature, Patent, ScientificWork и перечислен�
 
 ## Целевая совместимость с RESEARCH
 
+**Действующее решение MAIN-INT-002.** Initial KG импортируется из запечатанного payload без повторного извлечения/ER/кластеризации. В отдельном `neo4j-main` с собственным volume сохраняются исходные keys, namespace `relex_corpus100_shared_concepts_v2` и source generation `cdc985d9513946d30a2ffe8a4c46b6f77b527bc9c354f8a6ace5339b9877d243`. В source store legacy MAIN и RESEARCH используют одну физическую Neo4j, поэтому source volume не подходит для очистки или переиспользования как target.
+
+| Запись | Тип и количество | Требование |
+|---|---|---|
+| RELEXDocument | 200 | Original doc ID, text/revision/hash, URL, provenance |
+| RELEXEntity | 8425 | Scoped entity key, original source offsets/members, type, aliases |
+| RELEXConcept | 988 | Concept ID/version/members, fingerprints, centroid/sum, representative, seeds/config/generation; при импорте также original diagnostic lineage/events; nonfactual |
+| RELEX_MENTIONS | 8425 doc→entity | Original document и source spans |
+| RELEX_REL | 13506 entity→entity | Directed predicate, original triple/endpoints, confidence, same-document source evidence, factual=true |
+| HAS_SHARED_CONCEPT | 12914 entity→concept | Scores, membership/version, factual=false, identity=false, fact_inheritance_allowed=false |
+
+Импорт 9613 узлов и 34845 рёбер проверяется полным canonical read-back, hash исходного каталога, anchor и V1–V3. SIMILAR_TO отсутствует в V2 payload; его семантика при наличии в старых графах остаётся отдельно навигационной. Сохраняются исходные RELEX predicates и свойства, без mapping в legacy `RELATED_TO` или `DISCLOSES_FEATURE`. Product identity дополнительно включает отдельный store ID и PG generation. Для source/revision/chunk UUID применяется проверяемая таблица mapping, original IDs сохраняются. Модельное извлечение новых документов (E3/RelEx/ER/SCV2) реализуется отдельным шагом APP-AIR-001.
+
+Приведённая далее таблица исходного INT-KG-001 описывала раннее сопоставление разных схем. Для migrated V2 действует exact identity/read-back из MAIN-INT-002; legacy схема остаётся физически доступной до retirement и historical checks.
+
 | Область | Что сопоставляет INT-KG-001 |
 | --- | --- |
 | Сущности и онтология | Текущие `Patent/ScientificWork/TechnicalFeature`, [pilot24 v1](../graph_gold_pilot24/ontology/v1.0/INTEGRATION.md) и типы выбранного KG RESEARCH. Проверить домен/диапазон, направленность, значения полярности и модальности, ключи и разрешение сущностей |
@@ -41,3 +56,5 @@ UI allowlist: Idea, IdeaFeature, Patent, ScientificWork и перечислен�
 Наличие ontology v1, shadow canonicalization или высокого similarity score не подтверждает совместимость. Допуск требует точных контрольных цитат, Unicode тестов, проверки same-text/different-revision, идемпотентного импорта и исторического GraphV1 после смены поколения. Не сопоставлять окно с документом только по совпадающему тексту.
 
 Explorer по опубликованной версии читает разрешённый публичный корпус. Исторический режим читает сохранённый контекст. Начальные caps GraphV1 относятся к run-scoped API; для самостоятельного поиска APP-GRAPH-001 фиксирует отдельные лимиты поиска, обхода, разбиения на страницы и обращения к evidence. Документы, найденные dense-каналом, расширяются в graph seeds только по проверенной revision в том же опубликованном поколении. [API Explorer](API_CONTRACTS.md#целевые-расширения-api)
+
+SCV2-STORAGE-001 хранит active concept state в свойствах Neo4j, scores — в HAS_SHARED_CONCEPT. PG содержит EE adjacency, retired versions и pending CC. Векторные суммы читаются как FP64 из Neo4j при restore, исходные Entity Name/S1 — из PG BYTEA. Исторические event IDs и lineage в initial payload сохраняются для exact import; для новых changed projections не генерируются ссылки на отсутствующий журнал. Factual graph и membership provenance проверяются независимо. EE/SIMILAR_TO не добавляются в новый graph retrieval. Допуск product retrieval требует shared reader lease на всё время чтения generation и внешних stores. [SPEC](specs/SCV2-STORAGE-001.md).

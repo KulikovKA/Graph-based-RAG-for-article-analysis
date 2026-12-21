@@ -34,3 +34,7 @@ This document inventories dependencies only; the repository does not declare a p
 license here. Third-party donor notices and pinned source inventory are recorded in
 `docs/donors.lock.json` and the corresponding validation reports; do not copy donor code without
 its notice.
+
+## SCV2-STORAGE-001
+
+Storage extra использует NumPy 2.4.1, threadpoolctl 3.8.0, tqdm 4.70.1 и psutil 7.2.2 (уже закреплённые MAIN версии). Новый ijson 3.4.0.post0 используется только для потоковой миграции больших frozen JSON, license expression дистрибутива BSD-3-Clause AND ISC. Код SCV2 kernel/EE/guards перенесён с авторизованного RESEARCH snapshot 9ae7ec99149d9c1b49a9a27ad52361895dfed8b2. Лицензии, revisions и pinned hashes моделей см. в [SCV2 model lock](../config/scv2_models.lock.json) и [MAIN-INT-002](MAIN_INT_002.md).

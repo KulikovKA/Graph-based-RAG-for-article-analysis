@@ -1,0 +1,14 @@
+FROM apache/airflow:2.11.0-python3.11
+USER root
+RUN python -m venv /opt/article-venv \
+    && install -d -o airflow -g root /opt/airflow/outbox /opt/product-progress
+WORKDIR /opt/product
+COPY pyproject.toml README.md ./
+COPY src ./src
+COPY config ./config
+RUN /opt/article-venv/bin/pip install --no-cache-dir --no-deps --index-url https://download.pytorch.org/whl/cpu torch==2.11.0 \
+    && /opt/article-venv/bin/pip install --no-cache-dir '.[article-delta,scv2-storage]' \
+      'https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl' \
+    && /opt/article-venv/bin/pip check
+WORKDIR /opt/airflow
+USER airflow
