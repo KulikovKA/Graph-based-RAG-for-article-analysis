@@ -10,13 +10,13 @@ const EVIDENCE = '00000000-0000-4000-8000-000000000007';
 const CHUNK = '00000000-0000-4000-8000-000000000008';
 const node = {
   id: 'node-a',
-  type: 'Technology',
+  type: 'Entity',
   label: 'Охлаждение',
   evidence_ids: [EVIDENCE],
   document_id: DOCUMENT,
   revision_id: REVISION,
 };
-const neighbor = { id: 'node-b', type: 'Technology', label: 'Термодатчик', evidence_ids: [] };
+const neighbor = { id: 'node-b', type: 'Entity', label: 'Термодатчик', evidence_ids: [] };
 const source = {
   document_id: DOCUMENT,
   revision_id: REVISION,
@@ -37,21 +37,25 @@ const evidence = {
   quoted_span: quote,
   source_url: source.url,
 };
-const nodes = [node, neighbor];
+const concept = { id: 'concept', type: 'SharedConcept', label: 'Thermal management', evidence_ids: [] };
+const documentNode = { id: 'doc', type: 'ScientificWork', label: source.title, document_id: DOCUMENT, revision_id: REVISION, evidence_ids: [EVIDENCE] };
+const nodes = [node, neighbor, concept, documentNode];
 const edges = [
+  { id: 'm', source: 'doc', target: 'node-a', type: 'RELEX_MENTIONS', kind: 'factual', evidence_ids: [EVIDENCE] },
   {
     id: 'f',
     source: 'node-a',
     target: 'node-b',
-    type: 'DISCLOSES_FEATURE',
+    type: 'RELEX_REL',
+    relation_type: 'USED-FOR',
     kind: 'factual',
     evidence_ids: [EVIDENCE],
   },
   {
     id: 's',
-    source: 'node-b',
-    target: 'node-a',
-    type: 'SIMILAR_TO',
+    source: 'node-a',
+    target: 'concept',
+    type: 'HAS_SHARED_CONCEPT',
     kind: 'semantic',
     evidence_ids: [],
   },
@@ -137,11 +141,11 @@ async function setup(page: Page) {
           truncated: false,
         });
       }
-      if (path.endsWith('/paths')) return json(route, { graph_version: 'v1', nodes, edges: [edges[0]], next_cursor: null, truncated: false });
+      if (path.endsWith('/paths')) return json(route, { graph_version: 'v1', nodes: [node, neighbor], edges: edges.filter((edge) => edge.type === url.searchParams.get('edge_type')), next_cursor: null, truncated: false });
       if (path.includes('/nodes/'))
         return json(route, {
           graph_version: 'v1',
-          node: path.endsWith('node-a') ? node : neighbor,
+          node: nodes.find((item) => path.endsWith(`/${item.id}`)),
           context_ref: 'signed-secret-ref',
         });
       if (path.includes('/documents/'))
@@ -175,16 +179,17 @@ test('фильтр, путь, история и панели сохраняют 
   await switchMode(page, info.project.name === 'mobile', 'Граф знаний');
   await page.getByLabel('Сущность или документ').fill('батарея');
   await page.getByRole('button', { name: 'Найти', exact: true }).click();
-  await page.getByRole('button', { name: /Охлаждение Technology/ }).click();
+  await page.getByRole('button', { name: /Охлаждение Entity/ }).click();
   await page.getByRole('button', { name: 'Раскрыть соседей' }).click();
-  await page.getByLabel('Тип связи').selectOption('DISCLOSES_FEATURE');
-  await expect(page.getByText('Фактическая · DISCLOSES_FEATURE')).toBeVisible();
-  await expect(page.getByText('Семантическая · SIMILAR_TO')).toHaveCount(0);
+  await expect(page.getByText('Фактическая · RELEX_REL · USED-FOR')).toBeVisible();
+  await page.getByLabel('Тип связи').selectOption('RELEX_REL');
+  await expect(page.getByText('Фактическая · RELEX_REL · USED-FOR')).toBeVisible();
+  await expect(page.getByText('Семантическая · HAS_SHARED_CONCEPT')).toHaveCount(0);
   await page.getByLabel('Путь к вершине').selectOption('node-b');
   await page.getByRole('button', { name: 'Найти путь' }).click();
   await expect.poll(() => requests.some((url) => url.pathname.endsWith('/paths'))).toBe(true);
   const path = requests.find((url) => url.pathname.endsWith('/paths'))!;
-  expect(Object.fromEntries(path.searchParams)).toMatchObject({ source: 'node-a', target: 'node-b', max_hops: '3', edge_type: 'DISCLOSES_FEATURE', graph_version: 'v1' });
+  expect(Object.fromEntries(path.searchParams)).toMatchObject({ source: 'node-a', target: 'node-b', max_hops: '3', edge_type: 'RELEX_REL', graph_version: 'v1' });
   await page.locator('.explorer-canvas').getByRole('button', { name: 'Термодатчик' }).click();
   await page.getByLabel('История выбора').getByRole('button', { name: 'Охлаждение' }).click();
   await expect(page.locator('.graph-details strong')).toHaveText('Охлаждение');
@@ -215,8 +220,11 @@ test('Explorer связывает документ, цитату, граф и п
   await page.getByRole('button', { name: /Вершина: Охлаждение/ }).click();
   await expect(page.getByRole('button', { name: 'Раскрыть соседей' })).toBeVisible();
   await page.getByRole('button', { name: 'Раскрыть соседей' }).click();
-  await expect(page.getByText('Фактическая · DISCLOSES_FEATURE')).toBeVisible();
-  await expect(page.getByText('Семантическая · SIMILAR_TO')).toBeVisible();
+  await expect(page.getByText('Фактическая · RELEX_REL · USED-FOR')).toBeVisible();
+  await expect(page.getByText('Семантическая · HAS_SHARED_CONCEPT')).toBeVisible();
+  await expect(page.getByText('Фактическая · RELEX_MENTIONS')).toBeVisible();
+  await expect(page.locator('.explorer-canvas').getByRole('button', { name: 'Thermal management' })).toBeVisible();
+  await expect(page.locator('.explorer-canvas .graph-edge.semantic')).toHaveCSS('stroke-dasharray', '8px, 6px');
   const canvas = page.locator('.explorer-canvas');
   const vertex = canvas.getByRole('button', { name: 'Охлаждение' });
   await vertex.focus();
@@ -279,7 +287,7 @@ test('запоздалый ответ не переносится между о�
   await expect(page.getByText('Версия графа: v1')).toHaveCount(0);
   await page.getByLabel('Сущность или документ').fill('батарея');
   await page.getByRole('button', { name: 'Найти', exact: true }).click();
-  await page.getByRole('button', { name: /Охлаждение Technology/ }).click();
+  await page.getByRole('button', { name: /Охлаждение Entity/ }).click();
   await expect(page.getByRole('button', { name: 'Раскрыть соседей' })).toBeVisible();
   const runSearch = requests.find(
     (u) => u.pathname.endsWith('/explorer/search') && u.searchParams.get('scope') === 'run',
@@ -302,7 +310,7 @@ test('смена вершины и чата очищает подготовле�
   await switchMode(page, mobile, 'Граф знаний');
   await page.getByLabel('Сущность или документ').fill('батарея');
   await page.getByRole('button', { name: 'Найти', exact: true }).click();
-  await page.getByRole('button', { name: /Охлаждение Technology/ }).click();
+  await page.getByRole('button', { name: /Охлаждение Entity/ }).click();
   await page.getByRole('button', { name: 'Раскрыть соседей' }).click();
   await page.getByRole('button', { name: 'Подготовить контекст' }).click();
   await page.locator('.explorer-canvas').getByRole('button', { name: 'Термодатчик' }).click();
@@ -357,7 +365,7 @@ test('конфликт версии сбрасывает контекст, ис�
   await switchMode(page, mobile, 'Граф знаний');
   await page.getByLabel('Сущность или документ').fill('батарея');
   await page.getByRole('button', { name: 'Найти', exact: true }).click();
-  await page.getByRole('button', { name: /Охлаждение Technology/ }).click();
+  await page.getByRole('button', { name: /Охлаждение Entity/ }).click();
   await page.getByRole('button', { name: 'Подготовить контекст' }).click();
   fixture.setError(409);
   await page.getByRole('button', { name: 'Раскрыть соседей' }).click();

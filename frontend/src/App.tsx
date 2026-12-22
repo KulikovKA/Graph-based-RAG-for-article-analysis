@@ -155,6 +155,10 @@ export default function App() {
       setPreparedContext(null);
       setActiveEvidence(null);
       setEvidence(null);
+      setEvidenceLoading(false);
+      setCancelBusy(false);
+      setError('');
+      setCursor(null);
       setBusy(false);
       setLoading(false);
       pending.current = null;
@@ -217,6 +221,8 @@ export default function App() {
     setSourceRun(null);
     setActiveEvidence(null);
     setEvidence(null);
+    setEvidenceLoading(false);
+    setCancelBusy(false);
     setFollowup(null);
     setError('');
     setNavOpen(false);
@@ -313,15 +319,17 @@ export default function App() {
       setDrafts((value) => ({ ...value, [conversation.id]: '', new: '' }));
       setFollowup(null);
       pending.current = null;
+      evidenceRequest.current++;
       setActiveEvidence(null);
       setEvidence(null);
+      setEvidenceLoading(false);
       void refreshList();
     } catch (cause) {
       if (gen !== generation.current) return;
       setError(errorMessage(cause));
       if (cause instanceof ApiError && cause.code === 'VERSION_CONFLICT' && selected) {
-        setDetail(await api.conversation(selected));
-        pending.current = null;
+        const refreshed = await api.conversation(selected);
+        if (gen === generation.current) { setDetail(refreshed); pending.current = null; }
       }
     } finally {
       if (gen === generation.current) setBusy(false);
@@ -526,7 +534,14 @@ export default function App() {
               setConversations((old) => old.filter((item) => item.id !== detail.id));
               setDrafts((old) => { const next = { ...old }; delete next[detail.id]; return next; });
               void selectConversation(null);
-            }} onCitation={(run, id) => void citation(run, id)} onRunSelected={setConsentRun} />}
+            }} onCitation={(run, id) => void citation(run, id)} onRunSelected={(id, run) => {
+              evidenceRequest.current++;
+              setConsentRun(id);
+              setSourceRun(run);
+              setActiveEvidence(null);
+              setEvidence(null);
+              setEvidenceLoading(false);
+            }} />}
             {detail && consentRun && <ExternalConsent key={`${session.user_id}:${detail.id}:${consentRun}`} runId={consentRun} />}
             {preparedContext && <p className="context-notice" role="status">Контекст «{preparedContext.label}» подготовлен. Передача ассистенту станет доступна после подключения.</p>}
             {loading ? (
@@ -590,11 +605,13 @@ export default function App() {
                             <button
                               className="text-button"
                               onClick={async () => {
+                                const gen = generation.current;
                                 try {
                                   const value = await api.run(message.run_id!);
+                                  if (gen !== generation.current) return;
                                   setRuns((prev) => ({ ...prev, [value.id]: value }));
                                 } catch (cause) {
-                                  setError(errorMessage(cause));
+                                  if (gen === generation.current) setError(errorMessage(cause));
                                 }
                               }}
                             >
@@ -683,7 +700,7 @@ export default function App() {
           />
         </div>
         <div hidden={mode !== 'explorer'}>
-          <StandaloneExplorer key={session.user_id} runId={currentRun?.id ?? null} conversationId={selected} onContext={setPreparedContext} />
+          <StandaloneExplorer key={session.user_id} runId={consentRun ?? currentRun?.id ?? null} conversationId={selected} onContext={setPreparedContext} />
         </div>
       </main>
     </div>

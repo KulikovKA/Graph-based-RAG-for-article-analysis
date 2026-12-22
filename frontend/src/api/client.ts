@@ -25,12 +25,15 @@ export class ApiError extends Error {
 }
 
 let csrf = '';
+let sessionEpoch = 0;
 export function setSession(session: Session | null) {
+  sessionEpoch++;
   csrf = session?.csrf_token ?? '';
 }
 
 export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (!path.startsWith('/api/v1/') || path.startsWith('//')) throw new Error('INVALID_API_PATH');
+  const epoch = sessionEpoch;
   const headers = new Headers(options.headers);
   if (options.body) headers.set('Content-Type', 'application/json');
   if (options.method && options.method !== 'GET') headers.set('X-CSRF-Token', csrf);
@@ -47,7 +50,7 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
       body.error?.code ?? 'REQUEST_FAILED',
       Number(response.headers.get('Retry-After') ?? 0),
     );
-    if (response.status === 401 && !path.endsWith('/auth/login'))
+    if (response.status === 401 && epoch === sessionEpoch && !path.endsWith('/auth/login'))
       window.dispatchEvent(new Event('session-expired'));
     throw error;
   }

@@ -6,6 +6,8 @@ const colors: Record<string, string> = {
   Idea: '#493c82', IdeaFeature: '#7563bb', Patent: '#187b78', ScientificWork: '#356da8',
 };
 
+const semanticTypes = new Set(['HAS_FEATURE', 'RELATED_TO', 'SIMILAR_TO', 'HAS_SHARED_CONCEPT']);
+
 export function GraphExplorer({ run, onCitation }: { run: Run; onCitation: (id: string) => void }) {
   const [graph, setGraph] = useState<GraphView | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -13,14 +15,16 @@ export function GraphExplorer({ run, onCitation }: { run: Run; onCitation: (id: 
   const [scale, setScale] = useState(1);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [neighborCursor, setNeighborCursor] = useState<string | null>(null);
+  const epoch = useRef(0);
   const baseIds = useRef<Set<string>>(new Set());
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const drag = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
   useEffect(() => {
     let active = true;
+    epoch.current++;
     setGraph(null); setSelected(null); setError(false); setExpanded(new Set()); setNeighborCursor(null);
     if (run.graph_url) void api.graph(run.id).then((value) => { if (active) { setGraph(value); baseIds.current = new Set(value.nodes.map((node) => node.id)); } }).catch(() => { if (active) setError(true); });
-    return () => { active = false; };
+    return () => { active = false; epoch.current++; };
   }, [run.id, run.graph_url]);
   const nodes = graph?.nodes ?? [];
   const edges = graph?.edges ?? [];
@@ -53,16 +57,20 @@ export function GraphExplorer({ run, onCitation }: { run: Run; onCitation: (id: 
     return result;
   }, [edges, nodes, selected]);
   async function expand(node: GraphNode, cursor?: string) {
+    const token = ++epoch.current;
     try {
       const page = await api.graphNeighbors(run.id, node.id, cursor);
+      if (token !== epoch.current) return;
+      if (page.graph_version !== graph?.graph_version || page.run_id !== run.id) { setError(true); return; }
       setGraph((value) => value ? ({ ...value,
         nodes: [...value.nodes, ...page.nodes.filter((item) => !value.nodes.some((old) => old.id === item.id))].slice(0, 100),
         edges: [...value.edges, ...page.edges.filter((item) => !value.edges.some((old) => old.id === item.id))].slice(0, 200),
       }) : page);
       setExpanded((value) => new Set(value).add(node.id)); setNeighborCursor(page.next_cursor);
-    } catch { setError(true); }
+    } catch { if (token === epoch.current) setError(true); }
   }
   function collapse(node: GraphNode) {
+    epoch.current++;
     setExpanded((value) => { const next = new Set(value); next.delete(node.id); return next; });
     setNeighborCursor(null);
     setGraph((value) => value ? ({ ...value,
@@ -83,7 +91,7 @@ export function GraphExplorer({ run, onCitation }: { run: Run; onCitation: (id: 
         onPointerMove={(event) => { if (drag.current) { const box = event.currentTarget.getBoundingClientRect(); setPan({ x: drag.current.panX + (event.clientX - drag.current.x) * 860 / box.width, y: drag.current.panY + (event.clientY - drag.current.y) * 540 / box.height }); } }}
         onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}>
         <g transform={`translate(${430 * (1-scale) + pan.x} ${270 * (1-scale) + pan.y}) scale(${scale})`}>
-          {edges.map((edge) => { const a = positionById.get(edge.source), b = positionById.get(edge.target); return a && b ? <line key={edge.id} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={pathEdges.has(edge.id) ? 'graph-edge active' : 'graph-edge'} /> : null; })}
+          {edges.map((edge) => { const a = positionById.get(edge.source), b = positionById.get(edge.target); return a && b ? <line key={edge.id} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={`graph-edge ${semanticTypes.has(edge.type) ? 'semantic' : 'factual'} ${pathEdges.has(edge.id) ? 'active' : ''}`}><title>{edge.type}</title></line> : null; })}
           {positions.map(({ node, x, y }) => <g key={node.id} className="graph-node" role="button" tabIndex={0} aria-label={node.label} onClick={() => setSelected(node.id)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') setSelected(node.id); }}>
             <circle cx={x} cy={y} r={node.type === 'Idea' ? 35 : node.type === 'IdeaFeature' ? 25 : 21} fill={colors[node.type] ?? '#718096'} />
             <text x={x} y={y + 4}>{node.label.length > 24 ? `${node.label.slice(0, 22)}…` : node.label}</text>

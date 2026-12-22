@@ -120,7 +120,7 @@ export interface GraphNode {
 }
 export interface GraphEdge { id: string; source: string; target: string; type: string; evidence_ids: string[] }
 export interface PreparedExplorerContext { ref: string; label: string }
-export interface ExplorerEdge extends GraphEdge { kind: 'factual' | 'semantic' }
+export interface ExplorerEdge extends GraphEdge { kind: 'factual' | 'semantic'; relation_type?: string | null }
 export interface ExplorerPage {
   graph_version: string; nodes: GraphNode[]; edges: ExplorerEdge[];
   next_cursor: string | null; truncated: boolean;

@@ -30,6 +30,7 @@ async function setup(page: Page) {
       const cursor = url.searchParams.get('cursor'); cursors.push(cursor);
       return json(route, cursor ? { items: [historyItem(oldRun)], next_cursor: null } : { items: [historyItem(run)], next_cursor: 'next' });
     }
+    if (path.endsWith('/explorer/search')) return json(route, { graph_version: `snapshot-${url.searchParams.get('run_id')}`, nodes: [], documents: [], next_cursor: null, truncated: false });
     if (path.endsWith('/export')) return denyExport ? json(route, { error: { code: 'RUN_NOT_COMPLETED' } }, 409) : route.fulfill({ status: 200, contentType: url.searchParams.get('format') === 'pdf' ? 'application/pdf' : 'text/html', headers: { 'Content-Disposition': 'attachment; filename="report.txt"' }, body: 'fixture' });
     if (path.endsWith('/external-consent')) return json(route, { notice_version: 'groq_context_v1', granted: false });
     if (path === `/api/v1/runs/${oldRun}` && denyRun) return json(route, { error: { code: 'NOT_FOUND' } }, 404);
@@ -119,4 +120,29 @@ test('ошибка открытия истории не меняет выбра�
   await page.locator('.history-item button').nth(1).click();
   await expect(page.getByRole('region', { name: 'Управление диалогом' }).getByRole('alert')).toBeVisible();
   await expect(panel).toContainText(run);
+});
+
+
+test('Область графа следует выбранному анализу', async ({ page }, info) => {
+  await setup(page);
+  const mobile = info.project.name === 'mobile';
+  await openChat(page, mobile);
+  await page.getByRole('button', { name: 'История исследований' }).click();
+  await page.getByRole('button', { name: 'Ещё исследования' }).click();
+  for (const [index, id] of [run, oldRun].entries()) {
+    await page.locator('.history-item button').nth(index).click();
+    await expect(page.getByRole('region', { name: 'Согласие на внешнюю обработку' })).toContainText(id);
+    if (mobile) await page.getByRole('button', { name: 'Открыть диалоги' }).click();
+    await page.getByRole('button', { name: 'Граф знаний', exact: true }).click();
+    await page.getByLabel('Область').selectOption('run');
+    await page.getByLabel('Сущность или документ').fill('battery');
+    const request = page.waitForRequest((req) => req.url().includes('/explorer/search'));
+    await page.getByRole('button', { name: 'Найти', exact: true }).click();
+    const params = new URL((await request).url()).searchParams;
+    expect(params.get('run_id')).toBe(id);
+    expect(params.has('graph_version')).toBe(false);
+    await expect(page.getByText(`snapshot-${id}`)).toBeVisible();
+    if (mobile) await page.getByRole('button', { name: 'Открыть диалоги' }).click();
+    await page.getByRole('button', { name: 'Ассистент', exact: true }).click();
+  }
 });

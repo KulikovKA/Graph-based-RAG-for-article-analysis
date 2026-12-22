@@ -1064,6 +1064,7 @@ svg {
 .explorer-legend span { margin-right: 12px; }
 .graph-edge.factual { stroke: #526f40; stroke-width: 3; }
 .graph-edge.semantic { stroke: #846db4; stroke-width: 3; stroke-dasharray: 8 6; }
+.graph-edge.active { stroke-width: 5; }
 .explorer-canvas { touch-action: none; }
 .explorer-node-list, .explorer-mobile-tabs { display: none; }
 .explorer-edge { display: flex; gap: 10px; align-items: center; padding-top: 8px; overflow-wrap: anywhere; }

@@ -98,5 +98,5 @@ export function useRun(run: Run | null) {
       clearTimeout(retryTimer);
     };
   }, [run]);
-  return { state, connection };
+  return { state: state?.run.id === run?.id ? state : null, connection };
 }

@@ -291,3 +291,31 @@ Windows и Docker используют разные часы. Исходный P
 - `docker compose config --quiet` с синтетическими placeholder значениями обязательных секретов — **PASS**. `git diff --check` — **PASS**. `graphify update .` — **PASS**, 8086 узлов, 19532 рёбер, 496 сообществ, 258 файлов без поддерживаемого extractor пропущены.
 
 **Гейты:** задача реализована, GRAPH-1–6 подтверждены на изолированном стенде с read-only smoke staged snapshot. I-KG/I-UI/I-SEC/I-MEM/I-AGENT/I-OBS и release gates остаются открыты. Сборка/развёртывание образа API, продуктовая аутентификация со staged snapshot, UI/Playwright, потребление ref агентом, эксплуатационные метрики, полный pytest, смена runtime, пересчёт корпуса и benchmark — **NOT RUN**. Откат — выключить конфигурацию SCV2 Explorer. Исторический run продолжает использовать прежнее хранилище и существующие endpoints.
+
+## APP-UI-001 — проверка 22.12.2026
+
+База MAIN — `1171250604a98c5544c85eb9117553e880d11d7e`. [SPEC UI-1–8](specs/APP-UI-001.md), [APP-GRAPH-001](specs/APP-GRAPH-001.md), API_CONTRACTS, FINAL_PROJECT_PLAN, ADR-011/016. Контракты Explorer/GraphV1/Run/Source и существующий SSE. Версия frontend — 0.1.0; read-only SCV2 generation `d1532826-fa25-5510-9743-df36551097c9`, синтетические browser fixtures `v1` и исторические `snapshot-<run_id>`. Для проверки чатов использован отдельный PostgreSQL 17.11 с временной схемой и synthetic worker, миграция до `0009_scv2_storage`.
+
+Изменены `frontend/src/App.tsx`, `api/client.ts`, `api/types.ts`, `features/chat/ConversationTools.tsx`, `features/chat/useRun.ts`, `features/graph/StandaloneExplorer.tsx`, `features/graph/GraphExplorer.tsx`, `style.css`, browser tests `explorer.spec.ts` и `conversation-tools.spec.ts`. Explorer поддерживает типы Entity/SharedConcept, RELEX_REL/RELEX_MENTIONS и `relation_type`; фильтр отправляет только предусмотренный контрактом `edge_type`. При выборе исторического исследования в истории чат передаёт его run ID в Explorer, а панель источников переключается на сохранённый результат. Исправлены устаревшие запросы и сброс курсора соседей при смене вершины. Для legacy GraphV1 тип связи определяется по тому же набору типов, что в SCV2 RunView. Откат — revert коммита frontend, миграций данных нет.
+
+| Критерий | Код и фактическая проверка |
+| --- | --- |
+| UI-1 | **PASS** компонентно: режимы, черновик, история, reconnect/cancel/reset SSE, обе ширины экрана; 7 unit SSE/run state. |
+| UI-2 | **PASS** компонентно: поиск, пустой результат, pinned document/revision и цитата, возврат к вершине. Read-only SCV2 HTTP также **PASS**. |
+| UI-3 | **PASS** компонентно: mixed SCV2 edges, исходный предикат, цвета узлов, штриховая семантическая связь, клавиатура, zoom/pan и mobile. |
+| UI-4 | **PASS** компонентно: локальная подготовка ref, сохранение действующего MessageInput, очистка при смене вершины/чата/версии/logout. Потребление ref агентом — **NOT RUN**, серверное подключение отсутствует. |
+| UI-5 | **PASS** компонентно: 404/409/503/401, поздний ответ при смене scope, восстановление поиска, очистка состояния. |
+| UI-6 | **PASS** компонентно: фильтр RELEX_REL, путь до трёх переходов, история выбора, изменение ширины, разворачивание графа и pinned исторический snapshot. |
+| UI-7 | **PASS** на fixtures и через реальный API с изолированным PostgreSQL и synthetic worker: скачивание HTML/PDF, ошибка экспорта, история и чат. |
+| UI-8 | **PASS** на fixtures и через реальный API с изолированным PostgreSQL: уведомление, согласие/отзыв, CSRF, поздние ответы, выбор другого run. Рабочий Guard → Groq — **NOT RUN**. |
+
+Команды и результаты:
+
+- `graphify query "StandaloneExplorer GraphExplorer App SourceViewer Explorer API SSE" --budget 3000` — **PASS**, найдены существующие компоненты, API, SSE и ExplorerPort; 102 из 265 узлов в бюджете. DTO и детали обработки состояния сверены по исходникам, контракту и тестам.
+- `npm.cmd --prefix frontend run lint`, `npm.cmd --prefix frontend run typecheck`, `npm.cmd --prefix frontend run build`, `npm.cmd --prefix frontend test` — **PASS**, 7 unit.
+- Из `frontend/`: `npx.cmd playwright test tests/browser/explorer.spec.ts tests/browser/ui.spec.ts tests/browser/external-consent.spec.ts tests/browser/conversation-tools.spec.ts tests/browser/graph-demo.spec.ts tests/browser/live-chat-export.spec.ts --workers=2` с `UI_SMOKE_URL=http://127.0.0.1:5173` — **55 PASS**, 1 штатный skip desktop-only demo pan на mobile. Из них 53 теста на fixtures, 2 через реальный API. Первичный прогон выявил ошибку ожидания параметра `relation_type` в fixture пути, исправлена согласно контракту. Итоговый прогон зелёный. Автоматически изменённые validation screenshots восстановлены после тестов.
+- `.venv/Scripts/python.exe scripts/ui_api_smoke.py` с `TEST_DATABASE_URL` временного loopback PostgreSQL, `UI_SMOKE_ORIGIN=http://127.0.0.1:5173`, `UI_SMOKE_HOST=127.0.0.1` — **PASS** для двух browser сценариев; тестовый сервер и временный контейнер остановлены.
+- `.venv/Scripts/python.exe "$env:TEMP/app-graph-001-http.py"` — **9/9 PASS**, HTTP 200 для поиска, узла, документа, соседей, evidence и пути через реальный SCV2 Explorer. Повтор с выводом `graph_version` подтвердил указанную generation, 9/9 HTTP 200 (0,320–0,914 с). Использован существующий read-only smoke с тестовым principal, штатный runtime не переключался.
+- `graphify update .` — **PASS**, 8091 узел, 19541 ребро, 258 файлов без поддерживаемого extractor пропущены.
+
+**Гейты:** MVP-объём APP-UI-001 подтверждён на fixtures и указанными ограниченными интеграционными проверками. I-UI остаётся открытым. Полная карточка APP-UI-001 остаётся в работе до приёмки. Браузер со staged SCV2 под продуктовой авторизацией, изоляция двух реальных аккаунтов в этом контуре, рабочий агент и передача context ref, полная интеграция I-MEM/I-SEC/I-AGENT — **NOT RUN**. Backend/retrieval, runtime switch, benchmark, пересчёт корпуса, Compose, ruff/mypy/pytest — **NOT RUN** в этой frontend-задаче.

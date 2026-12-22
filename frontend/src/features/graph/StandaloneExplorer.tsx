@@ -3,6 +3,7 @@ import { ApiError, request } from '../../api/client';
 import type {
   Evidence,
   ExplorerPage,
+  ExplorerEdge,
   ExplorerSearch,
   GraphNode,
   PreparedExplorerContext,
@@ -14,8 +15,12 @@ type NodeDetail = { graph_version: string; node: GraphNode; context_ref: string 
 type DocumentDetail = { graph_version: string; source: Source; nodes: GraphNode[] };
 const edgeTypes = [
   'HAS_FEATURE', 'MATCHES', 'DISCLOSES_FEATURE', 'USES_TECHNOLOGY', 'CLASSIFIED_AS', 'CITES',
-  'APPLIED_BY', 'INVENTED_BY', 'AUTHORED_BY', 'RELATED_TO', 'SIMILAR_TO', 'HAS_SHARED_CONCEPT',
+  'APPLIED_BY', 'INVENTED_BY', 'AUTHORED_BY', 'RELATED_TO', 'SIMILAR_TO', 'HAS_SHARED_CONCEPT', 'RELEX_REL', 'RELEX_MENTIONS',
 ] as const;
+
+function edgeLabel(edge: ExplorerEdge) {
+  return edge.relation_type ? `${edge.type} · ${edge.relation_type}` : edge.type;
+}
 
 export function StandaloneExplorer({
   runId,
@@ -60,6 +65,9 @@ export function StandaloneExplorer({
     evidenceRequest.current++;
     neighborRequest.current++;
     setVersion(null);
+    setFullGraph(false);
+    setPanel('document');
+    setSearchedQuery('');
     setResults(null);
     setGraph(null);
     setNode(null);
@@ -78,15 +86,15 @@ export function StandaloneExplorer({
     if (previousRun.current !== runId) {
       previousRun.current = runId;
       if (scope === 'run') reset();
+      else { setPrepared(null); onContext(null); }
     }
   });
   useEffect(() => {
     if (previousConversation.current !== conversationId) {
       previousConversation.current = conversationId;
-      setPrepared(null);
-      onContext(null);
+      reset();
     }
-  }, [conversationId, onContext]);
+  });
   useEffect(
     () => () => {
       epoch.current++;
@@ -126,6 +134,8 @@ export function StandaloneExplorer({
     neighborRequest.current++;
     if (!cursor) {
       setResults(null);
+      setSelectionHistory([]);
+      setTarget('');
       setGraph(null);
       setNode(null);
       setDocument(null);
@@ -167,6 +177,7 @@ export function StandaloneExplorer({
     const token = epoch.current,
       serial = ++nodeRequest.current;
     neighborRequest.current++;
+    setGraph((old) => old ? { ...old, next_cursor: null } : old);
     setNode(null);
     setStatus('Загружаем вершину…');
     try {
@@ -238,7 +249,7 @@ export function StandaloneExplorer({
       })}`);
       if (token !== epoch.current || serial !== neighborRequest.current) return;
       checkVersion(page.graph_version, version);
-      setGraph({ ...page, next_cursor: null });
+      setGraph((old) => ({ ...page, nodes: page.nodes.length ? page.nodes : (old?.nodes ?? [node.node]), next_cursor: null }));
       setStatus(page.edges.length ? '' : 'Путь не найден в пределах трёх переходов.');
     } catch (cause) {
       if (token === epoch.current && serial === neighborRequest.current) failed(cause);
@@ -251,6 +262,7 @@ export function StandaloneExplorer({
     evidenceRequest.current++;
     setDocument(null);
     setEvidence(null);
+    setFullGraph(false);
     setPanel('document');
     setStatus('Открываем документ…');
     try {
@@ -284,7 +296,9 @@ export function StandaloneExplorer({
     if (!version) return;
     const token = epoch.current,
       serial = ++evidenceRequest.current;
+    documentRequest.current++;
     setEvidence(null);
+    setFullGraph(false);
     setPanel('document');
     setStatus('Открываем фрагмент…');
     try {
@@ -293,6 +307,7 @@ export function StandaloneExplorer({
       );
       if (token !== epoch.current || serial !== evidenceRequest.current) return;
       if (value.evidence_id !== id) throw new ApiError(404, 'NOT_FOUND');
+      setDocument((old) => old?.source.document_id === value.document_id && old.source.revision_id === value.revision_id ? old : null);
       setEvidence(value);
       setStatus('');
     } catch (cause) {
@@ -346,10 +361,11 @@ export function StandaloneExplorer({
           >
             <option value="published">Опубликованный граф</option>
             <option value="run" disabled={!runId}>
-              Текущий анализ
+              Выбранный анализ
             </option>
           </select>
         </label>
+        {scope === 'run' && runId && <p className="explorer-version">Run: {runId}</p>}
         {version && <p className="explorer-version">Версия графа: {version}</p>}
         <form className="explorer-search" onSubmit={(e) => void search(e)}>
           <label htmlFor="explorer-query">Сущность или документ</label>
@@ -463,6 +479,7 @@ export function StandaloneExplorer({
         </div>
         {selectionHistory.length > 1 && <div className="explorer-history" aria-label="История выбора"><span>История:</span> {selectionHistory.map((item) => <button className="text-button" key={item.id} onClick={() => void selectNode(item.id)}>{item.label}</button>)}</div>}
         <p className="explorer-legend">
+          <span>Entity · синий</span> <span>SharedConcept · фиолетовый</span>
           <span>━ Фактическая связь</span> <span>┄ Семантическая связь</span>
         </p>
         {!positions.length ? (
@@ -512,7 +529,7 @@ export function StandaloneExplorer({
                       className={`graph-edge ${edge.kind}`}
                     >
                       <title>
-                        {edge.kind === 'factual' ? 'Фактическая' : 'Семантическая'}: {edge.type}
+                        {edge.kind === 'factual' ? 'Фактическая' : 'Семантическая'}: {edgeLabel(edge)}
                       </title>
                     </line>
                   ) : null;
@@ -524,6 +541,7 @@ export function StandaloneExplorer({
                     role="button"
                     tabIndex={0}
                     aria-label={item.label}
+                    aria-pressed={node?.node.id === item.id}
                     onClick={() => void selectNode(item.id)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
@@ -536,7 +554,9 @@ export function StandaloneExplorer({
                       cx={x}
                       cy={y}
                       r="24"
-                      fill={node?.node.id === item.id ? '#493c82' : '#187b78'}
+                      fill={item.type === 'SharedConcept' ? '#846db4' : item.type === 'Entity' ? '#356da8' : '#187b78'}
+                      stroke={node?.node.id === item.id ? '#493c82' : 'none'}
+                      strokeWidth={4}
                     />
                     <text x={x} y={y + 4}>
                       {item.label.length > 20 ? `${item.label.slice(0, 18)}…` : item.label}
@@ -548,7 +568,7 @@ export function StandaloneExplorer({
             <div className="explorer-node-list">
               {positions.map(({ item }) => (
                 <button key={item.id} onClick={() => void selectNode(item.id)}>
-                  {item.label}
+                  {item.label} · {item.type}
                 </button>
               ))}
             </div>
@@ -608,7 +628,7 @@ export function StandaloneExplorer({
         {graph?.edges.filter((edge) => !edgeType || edge.type === edgeType).map((edge) => (
           <div className="explorer-edge" key={edge.id}>
             <span>
-              {edge.kind === 'factual' ? 'Фактическая' : 'Семантическая'} · {edge.type}
+              {edge.kind === 'factual' ? 'Фактическая' : 'Семантическая'} · {edgeLabel(edge)}
             </span>
             {edge.kind === 'factual' &&
               edge.evidence_ids.map((id, i) => (

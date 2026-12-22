@@ -9,7 +9,7 @@ export function ConversationTools({ conversation, onRenamed, onDeleted, onCitati
   onRenamed: (value: Conversation) => void;
   onDeleted: () => void;
   onCitation: (run: Run, id: string) => void;
-  onRunSelected: (id: string) => void;
+  onRunSelected: (id: string, run: Run) => void;
 }) {
   const [title, setTitle] = useState(conversation.title ?? '');
   const [editing, setEditing] = useState(false);
@@ -57,7 +57,7 @@ export function ConversationTools({ conversation, onRenamed, onDeleted, onCitati
   }
   async function openRun(id: string) {
     setBusy(true); setError(''); setRun(null);
-    try { const value = await api.run(id); if (live.current) { setRun(value); onRunSelected(value.id); } }
+    try { const value = await api.run(id); if (live.current) { setRun(value); onRunSelected(value.id, value); } }
     catch (cause) { if (live.current) setError(errorMessage(cause)); }
     finally { if (live.current) setBusy(false); }
   }
