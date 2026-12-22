@@ -3,7 +3,8 @@
 import asyncio
 import hashlib
 import os
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from typing import cast
 
 from fastapi import FastAPI, Request
@@ -52,7 +53,25 @@ def create_app(
     stage_cache: ScopedStageCache | None = None,
     synthetic_guard_port: Callable[[float, asyncio.Event], Provider] | None = None,
 ) -> FastAPI:
-    application = FastAPI(title="Article Analysis API", version="0.1.0")
+    managed = None
+    if explorer is None and all(
+        os.getenv(name)
+        for name in ("SCV2_NEO4J_URI", "SCV2_NEO4J_PASSWORD", "DATABASE_URL", "AUTH_SESSION_SECRET")
+    ):
+        from app.scv2.explorer import configured_explorer
+
+        managed = configured_explorer()
+        explorer = managed
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            if managed is not None:
+                managed.close()
+
+    application = FastAPI(title="Article Analysis API", version="0.1.0", lifespan=lifespan)
     application.state.auth_service = auth
     application.state.auth_settings = auth_settings or AuthSettings.from_env()
     application.state.explorer_port = explorer

@@ -24,7 +24,7 @@
 | APP-AIR-001 | APPLICATION | P0 | INT-RET-001 | /1–2 IMPLEMENTED / TESTED. Реальный pilot Corpus205, два повтора и partial replay PASS; I-AIR открыт |
 | APP-MEM-001 | APPLICATION | P0 | — | в работе; MEM-1–8 PASS компонентно с FROZEN/PostgreSQL/Redis, I-MEM открыт |
 | APP-AGENT-001 | APPLICATION | P0 | — | защищённый bounded flow на fixtures реализован; интеграционная приёмка I-SEC и I-AGENT открыта |
-| APP-GRAPH-001 | APPLICATION | P0 | — | в работе |
+| APP-GRAPH-001 | APPLICATION | P0 | — | адаптер SCV2 реализован, GRAPH-1–6 проверены; интеграционная приёмка открыта |
 | APP-UI-001 | APPLICATION | P0 | — | в работе |
 | APP-EXPORT-001 | APPLICATION | P0 | — | в работе |
 | OBS-001 | APPLICATION | P0 | — | ожидает |
@@ -232,6 +232,7 @@ G-TEST, G-EXTERNAL и G-FINAL задают приёмку, пока подгот
 
 ### APP-GRAPH-001 — API самостоятельного Explorer
 
+- **Состояние 22.12.2026.** [SCV2Explorer](src/app/scv2/explorer.py), [SPEC GRAPH-1–6](docs/specs/APP-GRAPH-001.md) и [отчёт](docs/SDD_VERIFICATION_REPORT.md#app-graph-001--проверка-22122026). Read-only port и run snapshot подключены через существующий DTO/API. Изолированные PostgreSQL/Neo4j и staged snapshot проверены, I-KG/I-UI/I-SEC открыты.
 - **Цель.** Дать поиск сущностей и документов, сведения о вершине, соседей, пути и доказательства.
 - **Файлы.** `src/app/api/routes/graph.py`, `src/app/api/routes/sources.py`, DTO/ports, retrieval, `tests/contract/test_graph_api.py` и security tests.
 - **Приёмка и тесты.** Лимиты hops/visits/results/time, курсор по scope/version/filters. Проверить старую generation, чужой run, недоступность графа, разные типы рёбер и точные цитаты. Переданный агенту узел проходит повторную авторизацию.

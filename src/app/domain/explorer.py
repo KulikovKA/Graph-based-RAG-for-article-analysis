@@ -9,6 +9,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.domain.contracts import EvidenceV1, SourceV1
 
 
+class VersionConflict(ValueError):
+    """Поколение сменилось между разрешением scope и чтением."""
+
+
+class ScopeNotFound(ValueError):
+    """Run удалён или отозван между запросами к порту."""
+
+
 class Scope(StrEnum):
     PUBLISHED = "published"
     RUN = "run"
@@ -27,6 +35,8 @@ EdgeType = Literal[
     "RELATED_TO",
     "SIMILAR_TO",
     "HAS_SHARED_CONCEPT",
+    "RELEX_REL",
+    "RELEX_MENTIONS",
 ]
 
 
@@ -44,6 +54,8 @@ class ExplorerNode(BaseModel):
         "Applicant",
         "Inventor",
         "Author",
+        "Entity",
+        "SharedConcept",
     ]
     label: str = Field(max_length=512)
     document_id: UUID | None = None
@@ -59,6 +71,7 @@ class ExplorerEdge(BaseModel):
     target: str
     type: EdgeType
     kind: Literal["factual", "semantic"]
+    relation_type: str | None = None
     evidence_ids: list[UUID] = Field(default_factory=list)
 
 
@@ -126,6 +139,7 @@ class ExplorerPort(Protocol):
     ) -> str | None:
         """Разрешить сохранённую версию или вернуть текущую при конфликте версии."""
         ...
+
     async def search(self, scope: GraphScope, q: str, offset: int, limit: int) -> SearchPage: ...
     async def node(self, scope: GraphScope, node_id: str) -> ExplorerNode | None: ...
     async def neighbors(

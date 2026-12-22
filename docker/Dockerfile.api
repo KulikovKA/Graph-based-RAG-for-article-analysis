@@ -11,7 +11,7 @@ COPY src ./src
 COPY prompts ./prompts
 COPY alembic.ini ./
 COPY migrations ./migrations
-RUN python -m pip install --no-cache-dir .
+RUN python -m pip install --no-cache-dir '.[scv2-storage]'
 
 EXPOSE 8000
 # API доступен только в закрытой сети Compose за Caddy.

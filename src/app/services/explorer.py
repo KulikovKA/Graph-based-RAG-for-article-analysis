@@ -17,7 +17,15 @@ from fastapi import HTTPException
 
 from app.api.projections import source_url
 from app.domain.contracts import SourceV1
-from app.domain.explorer import ExplorerNode, ExplorerPort, GraphScope, Scope, SubgraphPage
+from app.domain.explorer import (
+    ExplorerNode,
+    ExplorerPort,
+    GraphScope,
+    Scope,
+    ScopeNotFound,
+    SubgraphPage,
+    VersionConflict,
+)
 
 T = TypeVar("T")
 _PROCESS_KEY = secrets.token_bytes(32)
@@ -64,6 +72,10 @@ def _decode(token: str, error: str) -> dict[str, Any]:
 async def _call(call: Awaitable[T]) -> T:
     try:
         return await asyncio.wait_for(call, timeout=2)
+    except VersionConflict:
+        raise HTTPException(409, "GRAPH_VERSION_CONFLICT") from None
+    except ScopeNotFound:
+        raise HTTPException(404, "NOT_FOUND") from None
     except Exception:
         raise HTTPException(503, "GRAPH_UNAVAILABLE") from None
 

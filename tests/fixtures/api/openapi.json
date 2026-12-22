@@ -1317,7 +1317,9 @@
                     "AUTHORED_BY",
                     "RELATED_TO",
                     "SIMILAR_TO",
-                    "HAS_SHARED_CONCEPT"
+                    "HAS_SHARED_CONCEPT",
+                    "RELEX_REL",
+                    "RELEX_MENTIONS"
                   ],
                   "type": "string"
                 },
@@ -1456,7 +1458,9 @@
                     "AUTHORED_BY",
                     "RELATED_TO",
                     "SIMILAR_TO",
-                    "HAS_SHARED_CONCEPT"
+                    "HAS_SHARED_CONCEPT",
+                    "RELEX_REL",
+                    "RELEX_MENTIONS"
                   ],
                   "type": "string"
                 },
@@ -2880,7 +2884,9 @@
               "AUTHORED_BY",
               "RELATED_TO",
               "SIMILAR_TO",
-              "HAS_SHARED_CONCEPT"
+              "HAS_SHARED_CONCEPT",
+              "RELEX_REL",
+              "RELEX_MENTIONS"
             ],
             "title": "Type"
           },
@@ -2899,6 +2905,17 @@
             },
             "type": "array",
             "title": "Evidence Ids"
+          },
+          "relation_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relation Type"
           }
         },
         "additionalProperties": false,
@@ -2978,7 +2995,9 @@
               "Classification",
               "Applicant",
               "Inventor",
-              "Author"
+              "Author",
+              "Entity",
+              "SharedConcept"
             ],
             "title": "Type"
           },
