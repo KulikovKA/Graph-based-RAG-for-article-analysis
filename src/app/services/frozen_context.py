@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -56,6 +57,34 @@ class FrozenContext:
         return rendered
 
 
+@dataclass(frozen=True)
+class FrozenCacheAccess:
+    idea_version: str
+    runtime_identity: dict[str, Any]
+    authorize: Callable[[], None]
+    write_guard: Callable[[], AbstractContextManager[None]]
+
+
+def cache_dimensions(
+    question: str, language: str, result: dict[str, Any], allow_hybrid: bool,
+    access: FrozenCacheAccess | None = None,
+) -> dict[str, Any]:
+    mt = result["translation"]
+    return dict(
+        version=["frozen-012-v2", result["generation"], access.idea_version if access else ""],
+        models=[
+            sha256(Path("config/scv2_models.lock.json").read_bytes()).hexdigest(),
+            "e5-b1", "e3-0.15", "C2", mt["profile"], mt.get("binary_sha256"),
+            access.runtime_identity if access else {},
+        ],
+        params=[
+            result["requested"], result["profile"], result["status"],
+            result["graph_failure"], allow_hybrid, 20, 8192,
+        ],
+        inputs=[language, question, mt["text"]],
+    )
+
+
 def cache_identity(
     cache: ScopedStageCache,
     owner_id: UUID,
@@ -65,30 +94,11 @@ def cache_identity(
     result: dict[str, Any],
     allow_hybrid: bool,
 ) -> str:
-    mt = result["translation"]
     return cache.key(
         "retrieval",
         owner_id,
         conversation_id,
-        version=["frozen-012-v1", result["generation"]],
-        models=[
-            sha256(Path("config/scv2_models.lock.json").read_bytes()).hexdigest(),
-            "e5-b1",
-            "e3-0.15",
-            "C2",
-            mt["profile"],
-            mt.get("binary_sha256"),
-        ],
-        params=[
-            result["requested"],
-            result["profile"],
-            result["status"],
-            result["graph_failure"],
-            allow_hybrid,
-            20,
-            8192,
-        ],
-        inputs=[language, question, mt["text"]],
+        **cache_dimensions(question, language, result, allow_hybrid),
     )
 
 
@@ -146,6 +156,65 @@ def provenance(result: dict[str, Any], row: dict[str, Any]) -> list[dict[str, An
                             )
                         )
     return links
+
+
+def cache_payload(result: dict[str, Any]) -> dict[str, Any]:
+    """Ссылки на публичные окна и provenance, без текста запроса и корпуса."""
+    rows = result["rrf"][:20]
+    return {
+        **{name: result[name] for name in (
+            "generation", "requested", "profile", "status", "graph_failure",
+        )},
+        "translation": {"profile": result["translation"]["profile"]},
+        "candidate_count": len(result["rrf"]),
+        "mapping": {row["document_id"]: result["mapping"][row["document_id"]] for row in rows},
+        "channels": {
+            name: [{"document_id": row["document_id"]} for row in rows]
+            for name, rows in result["channels"].items()
+        },
+        "rrf": [
+            {name: row[name] for name in (
+                "document_id", "id", "start", "end", "text_sha256", "score",
+            )}
+            for row in rows
+        ],
+        "window_provenance": {
+            row["id"]: provenance(result, row) for row in rows
+        },
+    }
+
+
+def restore_candidates(
+    session: Session, generation: UUID, payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Перечитать окна из ревизий текущего поколения перед точной упаковкой."""
+    rows = payload["rrf"]
+    count = payload["candidate_count"]
+    if type(count) is not int or not 0 <= count <= 400 or len(rows) != min(count, 20):
+        raise ValueError("Неверное число кандидатов FROZEN cache")
+    restored = []
+    for row in rows:
+        mapping = payload["mapping"][row["document_id"]]
+        doc_id, rev_id = UUID(mapping["document_id"]), UUID(mapping["revision_id"])
+        member = session.get(IndexMember, (generation, doc_id))
+        revision = session.get(DocumentRevision, rev_id)
+        if (
+            member is None or member.revision_id != rev_id or revision is None
+            or revision.document_id != doc_id
+            or digest(revision.normalized_json) != revision.content_hash  # type: ignore[no-untyped-call]
+        ):
+            raise ValueError("Нарушена привязка FROZEN cache к generation")
+        (section,) = revision.normalized_json["sections"]
+        text = section["text"]
+        start, end = row["start"], row["end"]
+        if (
+            section["name"] != "abstract"
+            or text_hash(text) != row["text_sha256"]
+            or not 0 <= start < end <= len(text)
+        ):
+            raise ValueError("Неверное окно FROZEN cache")
+        restored.append({**row, "text": text[start:end]})
+    return {**payload, "rrf": restored}
 
 
 def bind(
@@ -245,11 +314,16 @@ def bind(
                 end=row["end"],
                 evidence_ids=ids,
                 channels=list(channels),
-                graph=provenance(result, row),
+                graph=(
+                    result["window_provenance"][row["id"]]
+                    if "window_provenance" in result else provenance(result, row)
+                ),
             )
         )
     pack = EvidencePack(tuple(items), packed["tokens"], 8192)
-    snapshot, rows = AnalysisRunService._snapshot(pack, candidates, generation, len(result["rrf"]))
+    snapshot, rows = AnalysisRunService._snapshot(
+        pack, candidates, generation, result.get("candidate_count", len(result["rrf"])),
+    )
     snapshot["frozen"] = dict(
         requested=result["requested"],
         profile=result["profile"],
@@ -352,7 +426,55 @@ def retrieve(
     conversation_id: UUID,
     allow_hybrid: bool,
     cache: ScopedStageCache | None,
+    access: FrozenCacheAccess | None = None,
 ) -> FrozenContext:
+    if cache is not None and access is not None:
+        access.authorize()
+        with engine.reader(profile, generation_id) as (generation, session):
+            mt = engine.translation(question, language)
+            identity = dict(
+                generation=str(generation), requested=profile, profile=profile,
+                status="ok", graph_failure=None, translation=mt,
+            )
+            dimensions = cache_dimensions(question, language, identity, allow_hybrid, access)
+            cache_key = cache.key("retrieval", owner_id, conversation_id, **dimensions)
+            tokenizer = WordPiece(engine.cpu.tokenizer)
+            bound: FrozenContext | None = None
+
+            def validate(payload: dict[str, Any]) -> dict[str, Any]:
+                nonlocal bound
+                if (
+                    not isinstance(payload, dict)
+                    or any(payload[name] != identity[name] for name in (
+                        "generation", "requested", "profile", "status", "graph_failure",
+                    ))
+                    or payload["translation"] != {"profile": mt["profile"]}
+                ):
+                    raise ValueError("Неверная область FROZEN cache")
+                names = ("graph" if profile == "hybrid_graph" else "bm25", "dense")
+                if set(payload["channels"]) != set(names):
+                    raise ValueError("Неверные каналы FROZEN cache")
+                payload["channels"] = {name: payload["channels"][name] for name in names}
+                restored = restore_candidates(session, generation, payload)
+                bound = bind(session, generation, restored, context(restored, tokenizer), cache_key)
+                return payload
+
+            def compute() -> dict[str, Any]:
+                nonlocal bound
+                access.authorize()
+                result = engine.rank(session, generation, mt, profile, allow_hybrid=allow_hybrid)
+                bound = bind(session, generation, result, context(result, tokenizer), cache_key)
+                return cache_payload(result)
+
+            cache.get_or_compute(
+                "retrieval", owner_id, conversation_id, **dimensions,
+                authorize=access.authorize, validate=validate, compute=compute,
+                should_cache=lambda payload: payload["status"] == "ok",
+                write_guard=access.write_guard,
+            )
+            assert bound is not None
+            return bound
+
     with engine.operation(
         question, language, profile, allow_hybrid=allow_hybrid, expected_generation=generation_id
     ) as (

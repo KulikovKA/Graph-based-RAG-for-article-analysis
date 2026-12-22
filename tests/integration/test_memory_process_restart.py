@@ -79,7 +79,7 @@ def test_api_worker_restart_history_snapshot_and_cache(engine, tmp_path):
         db.add(IndexMember(generation_id=generation, document_id=document, revision_id=revision))
     env = dict(
         os.environ,
-        FIXTURE_DATABASE_URL=str(engine.url),
+        FIXTURE_DATABASE_URL=engine.url.render_as_string(hide_password=False),
         FIXTURE_SECRET=str(uuid4()),
         FIXTURE_TRACE=str(tmp_path / "trace.jsonl"),
         PYTHONPATH=str(Path.cwd() / "src"),
@@ -157,7 +157,7 @@ def test_api_worker_restart_history_snapshot_and_cache(engine, tmp_path):
         )
     second = submit(1)
     worker2, log2 = child("worker", {})
-    assert worker2["processed"] and worker2["pid"] != worker1["pid"]
+    assert worker2["processed"] and worker2["instance"] != worker1["instance"]
     assert "stage=retrieval outcome=hit" in log2 and "stage=rerank outcome=hit" in log2
     with Session(engine) as db, db.begin():
         run2 = db.get(AnalysisRun, UUID(second["body"]["run_id"]))
@@ -173,7 +173,9 @@ def test_api_worker_restart_history_snapshot_and_cache(engine, tmp_path):
         db.add(IndexMember(generation_id=gen2, document_id=document, revision_id=revision))
     followup = submit(1, first["body"]["run_id"])
     worker3, log3 = child("worker", {})
-    assert worker3["processed"] and worker3["pid"] not in {worker1["pid"], worker2["pid"]}
+    assert worker3["processed"] and worker3["instance"] not in {
+        worker1["instance"], worker2["instance"],
+    }
     assert "stage=retrieval" not in log3
     with Session(engine) as db:
         run3 = db.get(AnalysisRun, UUID(followup["body"]["run_id"]))
@@ -188,16 +190,16 @@ def test_api_worker_restart_history_snapshot_and_cache(engine, tmp_path):
         assert positions[memory.summary_until_message_id] >= positions[checkpoint]
     fourth = submit(1)
     worker4, log4 = child("worker", {})
-    assert worker4["processed"] and worker4["pid"] not in {
-        worker1["pid"],
-        worker2["pid"],
-        worker3["pid"],
+    assert worker4["processed"] and worker4["instance"] not in {
+        worker1["instance"],
+        worker2["instance"],
+        worker3["instance"],
     }
     assert "stage=retrieval outcome=miss" in log4 and "stage=rerank outcome=miss" in log4
     with Session(engine) as db:
         assert db.get(AnalysisRun, UUID(fourth["body"]["run_id"])).status == "completed"
     history = api("GET", f"/api/v1/conversations/{chat}/messages")
-    assert history["pid"] != created["pid"] and history["status"] == 200
+    assert history["instance"] != created["instance"] and history["status"] == 200
     assert any(m["content"] == "history-0" for m in history["body"]["items"])
     traces = [
         json.loads(line)["summary"] for line in (tmp_path / "trace.jsonl").read_text().splitlines()

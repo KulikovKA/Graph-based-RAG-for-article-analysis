@@ -43,7 +43,7 @@ from app.storage.models import (
 
 if TYPE_CHECKING:
     from app.frozen.search import FrozenSearch
-    from app.services.frozen_context import FrozenContext
+    from app.services.frozen_context import FrozenCacheAccess, FrozenContext
     from app.services.memory_cache import ScopedStageCache
 
 MAX_QUERY_CHARS = 2000
@@ -248,6 +248,7 @@ class CandidateRetrievalService:
         conversation_id: UUID,
         allow_hybrid: bool = False,
         cache: "ScopedStageCache | None" = None,
+        cache_access: "FrozenCacheAccess | None" = None,
     ) -> "FrozenContext":
         """Явный внутренний маршрут. Вызывающая сторона проверяет владельца чата."""
         from app.services.frozen_context import retrieve
@@ -263,6 +264,7 @@ class CandidateRetrievalService:
             conversation_id,
             allow_hybrid,
             cache,
+            cache_access,
         )
 
     async def search(

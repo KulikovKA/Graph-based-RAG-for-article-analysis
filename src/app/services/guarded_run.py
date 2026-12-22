@@ -19,7 +19,7 @@ from app.domain.planner import IdeaV1
 from app.frozen.search import FrozenSearch
 from app.integrations.groq import GroqProviderFactory
 from app.services.evidence_pack import EvidencePack
-from app.services.frozen_context import FrozenContext
+from app.services.frozen_context import FrozenCacheAccess, FrozenContext
 from app.services.guard import (
     Consent,
     Context,
@@ -31,6 +31,7 @@ from app.services.guard import (
     ToolRequest,
 )
 from app.services.guard_consent import NOTICE_VERSION, granted
+from app.services.memory_cache import ScopedStageCache, conversation_write_guard
 from app.services.retrieval import CandidateRetrievalService
 from app.storage.jobs import JobRepository
 from app.storage.models import AnalysisRun, RunEvidence
@@ -59,11 +60,13 @@ class GuardedRun:
         load_evidence: Callable[[Session, AnalysisRun], tuple[IdeaV1, EvidencePack]],
         retrieval_config_hash: str,
         runtime_identity: dict[str, Any],
+        stage_cache: ScopedStageCache | None = None,
     ) -> None:
         self.sessions, self.profile = sessions, profile
         self.run_id, self.owner_id, self.conversation_id = run_id, owner_id, conversation_id
         self.worker, self.token = worker, token
         self.count, self.load_evidence = count, load_evidence
+        self.stage_cache = stage_cache
         self.provider = profile.groq.for_run(
             max_requests=profile.max_requests,
             max_tokens=profile.max_tokens,
@@ -77,6 +80,7 @@ class GuardedRun:
             "max_cost": str(profile.max_cost), "prompt_token_limit": profile.prompt_token_limit,
             "runtime": runtime_identity, "max_calls": 5,
         }
+        self.identity = identity
         with sessions() as db, db.begin():
             run = self._run(db)
             consent = granted(db, run.id)
@@ -167,11 +171,34 @@ class GuardedRun:
         if name != "search" or arguments["limit"] != 20:
             raise GuardDenied("GUARD_TOOL_ARGS")
         self._checkpoint(scope)
+        access = None
+        if self.stage_cache is not None:
+            with self.sessions() as db, db.begin():
+                self._consent(db, scope)
+                version = self._run(db).idea_version_id
+
+            def authorize() -> None:
+                self.budget.check()
+                with self.sessions() as db, db.begin():
+                    self._consent(db, scope)
+                    if self._run(db).idea_version_id != version:
+                        raise GuardDenied("GUARD_SCOPE_OR_CONSENT")
+
+            access = FrozenCacheAccess(
+                idea_version=str(version),
+                runtime_identity=self.identity,
+                authorize=authorize,
+                write_guard=lambda: conversation_write_guard(
+                    self.sessions, self.owner_id, self.conversation_id,
+                    missing_error=lambda: GuardDenied("GUARD_FENCE_LOST"),
+                ),
+            )
         return await CandidateRetrievalService.search_frozen(
             self.profile.engine, question=arguments["query"], language=self.language,
             profile=self.profile.profile, generation_id=scope.snapshot_id,
             owner_id=scope.owner_id, conversation_id=scope.conversation_id,
             allow_hybrid=self.profile.allow_hybrid,
+            cache=self.stage_cache, cache_access=access,
         )
 
     async def search(self, question: str, language: str, generation: UUID) -> FrozenContext:

@@ -3,6 +3,8 @@ import json
 import logging
 import os
 import sys
+from types import SimpleNamespace
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -78,6 +80,7 @@ class SyntheticAnalyst(Analyst):
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    instance = str(uuid4())
     engine = make_engine(os.environ["FIXTURE_DATABASE_URL"])
     sessions = sessionmaker(engine, class_=Session, expire_on_commit=False)
     role = sys.argv[1]
@@ -106,9 +109,46 @@ def main():
             )
             print(
                 json.dumps(
-                    {"pid": os.getpid(), "status": response.status_code, "body": response.json()}
+                    {"pid": os.getpid(), "instance": instance, "status": response.status_code,
+                     "body": response.json() if response.content else None}
                 )
             )
+    elif role == "frozen_worker":
+        from tests.integration.test_jobs import (
+            _frozen_fixture_search,
+            _groq_fixture_response,
+            _guarded_worker,
+        )
+
+        search, reads, state = _frozen_fixture_search(
+            sessions, UUID(payload["generation"]), payload["mappings"], payload["chunks"],
+            payload["quote"],
+        )
+        state.degraded = payload.get("degraded", False)
+        fixture = SimpleNamespace(sessions=sessions, search=search)
+        bodies = []
+        async def process():
+            async with _guarded_worker(
+                fixture, lambda req: _groq_fixture_response(req, bodies),
+                profile=payload.get("profile", "hybrid_graph"),
+                model_revision=payload.get("model_revision"),
+                stage_cache=build_stage_cache(
+                    payload.get("redis_url", os.environ["TEST_REDIS_URL"]),
+                    os.environ["FIXTURE_SECRET"],
+                ),
+                allow_hybrid=payload.get("allow_hybrid", False),
+            ) as worker:
+                for _ in range(10):
+                    if await worker.run_once():
+                        return
+                    await asyncio.sleep(0.5)
+                raise AssertionError("Нет готового задания в изолированной очереди")
+
+        asyncio.run(process())
+        print(json.dumps({
+            "pid": os.getpid(), "instance": instance, "ranks": state.ranks, "reads": len(reads),
+            "summary": bodies[0][1]["summary"] if bodies else None,
+        }))
     else:
 
         async def score(query, documents, request_id, timeout, cancel):
@@ -144,7 +184,9 @@ def main():
             rows = [
                 (str(run.id), run.status, run.error_code) for run in db.scalars(select(AnalysisRun))
             ]
-        print(json.dumps({"pid": os.getpid(), "processed": processed, "runs": rows}))
+        print(json.dumps({
+            "pid": os.getpid(), "instance": instance, "processed": processed, "runs": rows,
+        }))
     engine.dispose()
 
 

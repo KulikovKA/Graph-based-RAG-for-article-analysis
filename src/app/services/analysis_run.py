@@ -225,6 +225,7 @@ class AnalysisRunService:
                 count=self.token_counter,
                 load_evidence=self._load_guard_evidence,
                 retrieval_config_hash=self.retrieval_config_hash,
+                stage_cache=self.stage_cache,
                 runtime_identity={
                     "planner_model": self.planner.model_id,
                     "planner_prompt": PLANNER_PROMPT_VERSION,

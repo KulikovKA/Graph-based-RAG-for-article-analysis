@@ -22,7 +22,7 @@
 | APP-CHAT-001 | APPLICATION | P0 | — | выполнено |
 | APP-GUARD-001 | APPLICATION | P0 | — | в работе; consent и Guard/Groq на PostgreSQL/MockTransport PASS, I-SEC открыт |
 | APP-AIR-001 | APPLICATION | P0 | INT-RET-001 | /1–2 IMPLEMENTED / TESTED. Реальный pilot Corpus205, два повтора и partial replay PASS; I-AIR открыт |
-| APP-MEM-001 | APPLICATION | P0 | — | в работе |
+| APP-MEM-001 | APPLICATION | P0 | — | в работе; MEM-1–8 PASS компонентно с FROZEN/PostgreSQL/Redis, I-MEM открыт |
 | APP-AGENT-001 | APPLICATION | P0 | — | защищённый bounded flow на fixtures реализован; интеграционная приёмка I-SEC и I-AGENT открыта |
 | APP-GRAPH-001 | APPLICATION | P0 | — | в работе |
 | APP-UI-001 | APPLICATION | P0 | — | в работе |
@@ -216,6 +216,7 @@ G-TEST, G-EXTERNAL и G-FINAL задают приёмку, пока подгот
 
 ### APP-MEM-001 — Длинный диалог и кэши стадий
 
+- **Компонентная реализация 22.12.2026.** [Спецификация](docs/specs/APP-MEM-001.md). Память и scoped retrieval cache подключены к защищённому FROZEN flow. Изолированные PostgreSQL/Redis, новые процессы API/worker и синтетические модельные порты подтвердили MEM-1–8, включая точный context/provenance на hit, новые evidence IDs, pinned historical follow-up, смену версий, TTL, отзыв и недоступность Redis. [Отчёт](docs/SDD_VERIFICATION_REPORT.md#app-mem-001--проверка-22122026). Карточка остаётся в работе до I-MEM, эксплуатационная телеметрия проверяется на I-OBS.
 - **Цель.** Продолжать исследование после restart и использовать старые сообщения и snapshots.
 - **Файлы.** `src/app/services/analysis_run.py`, `src/app/services/conversations.py`, `src/app/services/idea_state.py`, `src/app/integrations/redis_cache.py`, миграции при необходимости, `tests/unit/test_memory_cache.py`, `tests/integration/test_idea_state.py`.
 - **Приёмка и тесты.** Версионированная summary, исторический follow-up после обновления графа, новый поиск при изменении признака. Подключить retrieval/rerank/graph cache и проверить hit/miss, инвалидацию, scope пользователя и чата, недоступность Redis.

@@ -168,6 +168,7 @@ class ScopedStageCache:
         authorize: Callable[[], None],
         validate: Callable[[Any], T],
         compute: Callable[[], T],
+        should_cache: Callable[[T], bool] = lambda _: True,
         write_guard: Callable[[], AbstractContextManager[None]] = nullcontext,
     ) -> T:
         authorize()
@@ -198,8 +199,9 @@ class ScopedStageCache:
         logger.info("stage_cache stage=%s outcome=%s", stage, outcome)
         result = compute()
         authorize()
-        with write_guard():
-            self._write(key, self._epoch_key(owner_id, conversation_id), epoch, result, stage)
+        if should_cache(result):
+            with write_guard():
+                self._write(key, self._epoch_key(owner_id, conversation_id), epoch, result, stage)
         return result
 
     async def get_or_compute_async(

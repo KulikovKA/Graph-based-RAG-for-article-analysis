@@ -168,13 +168,6 @@ def _fallback_fixture() -> tuple[Analyst, IdeaV1, EvidencePack, CoverageV1, Anal
 @pytest.fixture
 def frozen_agent(engine, saved, request):
     """Реальные PG snapshots, RRF и упаковка; внешние порты синтетические."""
-    import re
-    from contextlib import contextmanager
-
-    import numpy as np
-
-    from app.frozen.bm25 import BM25
-    from app.frozen.search import FrozenSearch, GraphUnavailable
     from app.scv2 import schema
     from app.scv2.kernel import digest
     from app.services.frozen_context import text_hash
@@ -244,14 +237,34 @@ def frozen_agent(engine, saved, request):
         db.get(Message, run.message_id).content = "OCR"
         grant(db, run_id)
 
+    search, reads, state = _frozen_fixture_search(sessions, generation, mappings, chunks, quote)
+    return SimpleNamespace(
+        sessions=sessions, search=search, reads=reads, state=state,
+        quote=quote, owner=owner, conversation=conversation, generation=generation, run_id=run_id,
+        variant=variant, mappings=mappings, chunks=chunks,
+    )
+
+
+def _frozen_fixture_search(sessions, generation, mappings, chunks, quote):
+    import re
+    from contextlib import contextmanager
+
+    import numpy as np
+
+    from app.frozen.bm25 import BM25
+    from app.frozen.search import FrozenSearch, GraphUnavailable
+    from app.scv2.kernel import digest
+    from app.services.frozen_context import text_hash
+
     reads = []
-    state = SimpleNamespace(empty=False, degraded=False)
+    state = SimpleNamespace(empty=False, degraded=False, ranks=0)
 
     @contextmanager
     def reader():
-        reads.append(generation)
         with sessions() as db:
-            yield generation, db
+            current = db.get(IndexCatalog, 1).current_generation_id
+            reads.append(current)
+            yield current, db
 
     class Tokenizer:
         def to_str(self):
@@ -273,9 +286,11 @@ def frozen_agent(engine, saved, request):
 
     tokenizer = Tokenizer()
     vector = np.eye(1, 384, dtype=np.float64)
-    cpu = SimpleNamespace(
-        tokenizer=tokenizer, embed=lambda _: vector if not state.empty else vector * 0,
-    )
+    def embed(_):
+        state.ranks += 1
+        return vector if not state.empty else vector * 0
+
+    cpu = SimpleNamespace(tokenizer=tokenizer, embed=embed)
     index = SimpleNamespace(
         docs=mappings, chunks=chunks, lexical=BM25(chunks),
         matrix=np.repeat(vector, len(chunks), axis=0), mapping=mappings.__getitem__,
@@ -307,16 +322,13 @@ def frozen_agent(engine, saved, request):
         return windows, trace
 
     search._graph = graph
-    return SimpleNamespace(
-        sessions=sessions, search=search, reads=reads, state=state,
-        quote=quote, owner=owner, conversation=conversation, generation=generation, run_id=run_id,
-        variant=variant,
-    )
+    return search, reads, state
 
 
 @asynccontextmanager
 async def _guarded_worker(
-    fixture, handler, *, profile="hybrid_graph", counter=None, **limits,
+    fixture, handler, *, profile="hybrid_graph", counter=None, stage_cache=None,
+    model_revision=None, **limits,
 ):
     from decimal import Decimal
 
@@ -337,7 +349,10 @@ async def _guarded_worker(
         factory = GroqProviderFactory(
             client, api_key="fixture-key",
             roles={
-                "planner": GroqRole("fixture-planner", "planner_v3", "json_schema", 3, 4096),
+                "planner": GroqRole(
+                    "fixture-planner", "planner_v3", "json_schema", 3, 4096,
+                    revision=model_revision,
+                ),
                 "analyst": GroqRole("fixture-analyst", "analyst_v4", "json_schema", 3, 2048),
             },
             prices={
@@ -354,6 +369,7 @@ async def _guarded_worker(
             rerank=forbidden, token_counter=counter or (lambda s: len(s.split())),
             retrieval_config_hash="b" * 64, analyst_tokenizer_version="fixture",
             config=AnalysisRunConfig(deadline_seconds=30),
+            stage_cache=stage_cache,
             frozen_profile=FrozenAnalysisProfile(fixture.search, factory, profile, **limits),
         )
         yield AnalysisWorker(fixture.sessions, service)
@@ -376,9 +392,17 @@ def _groq_fixture_response(request, bodies, *, bad_quote=False):
     bodies.append((body["model"], data))
     if body["model"] == "fixture-planner":
         historical = bool(data["sources"])
+        existing = data["idea"] is not None
+        modify = existing and data["message"] == "Modify OCR"
         value = {
-            "intent": "explain_evidence" if historical else "new_idea",
-            "add_features": [] if historical else [{"text": "OCR", "rationale": "requested"}],
+            "intent": (
+                "explain_evidence" if historical else "modify_idea" if modify
+                else "general_followup" if existing else "new_idea"
+            ),
+            "add_features": (
+                [{"text": "width" if modify else "OCR", "rationale": "requested"}]
+                if modify or not (historical or existing) else []
+            ),
             "remove_features": [], "replace_features": [],
             "focus_source_ordinals": [1] if historical else [],
             "suggested_retrieval": not historical, "confidence": 0.9,
@@ -399,6 +423,268 @@ def _groq_fixture_response(request, bodies, *, bad_quote=False):
         }}],
         "usage": {"prompt_tokens": 10, "completion_tokens": 10},
     })
+
+
+@postgres_only
+@pytest.mark.skipif(not os.getenv("TEST_REDIS_URL"), reason="no Redis test DB")
+def test_frozen_cache_process_restart(engine, frozen_agent):
+    """Реальные Redis/PG и новые процессы API/worker; модельные порты синтетические."""
+    import copy
+    import json
+    import socket
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+    from uuid import UUID
+
+    from redis import Redis
+
+    from app.services.auth import HASHER
+    from app.services.conversations import ConversationService
+    from app.services.guard_consent import grant
+    from app.services.memory import MemoryService
+    from app.services.memory_cache import build_stage_cache
+
+    f = frozen_agent
+    secret = str(uuid4())
+    query = "OCR private-memory-canary"
+    password = "fixture-password-123"
+    with f.sessions.begin() as db:
+        db.get(User, f.owner).password_hash = HASHER.hash(password)
+        run = db.get(AnalysisRun, f.run_id)
+        run.query = query
+        db.get(Message, run.message_id).content = query
+
+    env = dict(
+        os.environ, FIXTURE_DATABASE_URL=engine.url.render_as_string(hide_password=False),
+        FIXTURE_SECRET=secret, PYTHONPATH=str(Path.cwd() / "src"),
+    )
+    generation = f.generation
+    instances = set()
+    redis = Redis.from_url(os.environ["TEST_REDIS_URL"])
+    cache = build_stage_cache(os.environ["TEST_REDIS_URL"], secret)
+
+    def child(role, payload):
+        proc = subprocess.run(
+            [sys.executable, "-m", "tests.integration.memory_process_fixture",
+             role, json.dumps(payload)],
+            env=env, capture_output=True, text=True, encoding="utf-8", timeout=60,
+        )
+        assert proc.returncode == 0, proc.stderr
+        result = json.loads(proc.stdout.strip().splitlines()[-1])
+        # Windows может повторно использовать PID завершившегося процесса.
+        assert result["instance"] not in instances
+        instances.add(result["instance"])
+        return result, proc.stderr
+
+    def invoke_worker(**options):
+        return child("frozen_worker", dict(
+            generation=str(generation), mappings=f.mappings, chunks=f.chunks,
+            quote=f.quote, **options,
+        ))
+
+    def worker(run_id, ranks, outcome, **options):
+        result, log = invoke_worker(**options)
+        assert result["ranks"] == ranks, (result, log)
+        if outcome:
+            assert f"stage=retrieval outcome={outcome}" in log, log
+        else:
+            assert result["reads"] == 0 and "stage_cache" not in log
+        assert "stage=rerank" not in log
+        assert query not in log and str(f.owner) not in log and str(f.conversation) not in log
+        with f.sessions() as db:
+            run = db.get(AnalysisRun, run_id)
+            assert run.status == "completed", (run.error_code, log)
+            return run.evidence_snapshot_json, result
+
+    def submit(
+        version, *, owner=f.owner, chat=f.conversation, source=None, content=query, consent=True,
+    ):
+        with f.sessions.begin() as db:
+            run, _ = OwnedRepository(db).accept_run(
+                owner_id=owner, conversation_id=chat, expected_idea_version=version,
+                content=content, query=query, idempotency_key=str(uuid4()),
+                request_hash="d" * 64, source_run_id=source,
+            )
+            if consent:
+                grant(db, run.id)
+            return run.id
+
+    def api(method, path, *, owner=f.owner):
+        result, _ = child("api", {
+            "email": f"{owner}@example.test", "password": password,
+            "method": method, "path": path,
+        })
+        return result
+
+    def keys(owner=f.owner, chat=f.conversation):
+        return list(redis.scan_iter(match=(
+            f"stage:v3:retrieval:{cache.cache.tenant_scope(owner)}:{cache._chat_scope(chat)}:*"
+        )))
+
+    def without_ids(snapshot):
+        result = copy.deepcopy(snapshot)
+        for item in result["evidence"]:
+            del item["evidence_id"]
+        for item in result["sources"] + result["frozen"]["windows"]:
+            del item["evidence_ids"]
+        return result
+
+    first, _ = worker(f.run_id, 1, "miss")
+    key, = keys()
+    assert 0 < redis.ttl(key) <= 1800
+    raw = redis.get(key).decode()
+    assert query not in raw and f.quote not in raw
+    assert str(f.owner) not in raw and str(f.conversation) not in raw
+    assert all(item["evidence_id"] not in raw for item in first["evidence"])
+    path = f"/api/v1/conversations/{f.conversation}/messages"
+    history = api("GET", path)
+    assert history["status"] == 200
+    with f.sessions.begin() as db:
+        service = ConversationService(db)
+        for i in range(13):
+            service.append_message(f.owner, f.conversation, role="user", content=f"history-{i}")
+        old = service.messages(f.owner, f.conversation)[0]
+        service.set_summary(f.owner, f.conversation, {"text": "legacy-summary"}, old.id)
+
+    second, result = worker(submit(1), 0, "hit")
+    assert "legacy-summary" in result["summary"] and len(result["summary"]) <= 4000
+    assert without_ids(second) == without_ids(first)
+    assert {e["evidence_id"] for e in second["evidence"]}.isdisjoint(
+        e["evidence_id"] for e in first["evidence"]
+    )
+    with f.sessions() as db:
+        memory = MemoryService(db).context(f.owner, f.conversation, query=query)
+        assert len(memory.recent) <= 10 and len(memory.relevant) <= 5
+        assert memory.summary["schema_version"] == 1
+        assert memory.summary_until_message_id is not None
+    after = api("GET", path)
+    assert after["status"] == 200
+    assert history["body"]["items"][0]["id"] in {m["id"] for m in after["body"]["items"]}
+
+    # Повреждение подписи и истечение TTL приводят к обычному поиску.
+    redis.set(key, "corrupt", ex=1800)
+    recovered, _ = worker(submit(1), 1, "miss")
+    assert without_ids(recovered) == without_ids(first)
+    redis.expire(key, 1)
+    until = time.monotonic() + 3
+    while redis.exists(key) and time.monotonic() < until:
+        time.sleep(0.1)
+    assert not redis.exists(key)
+    worker(submit(1), 1, "miss")
+
+    worker(submit(1, content="Modify OCR"), 1, "miss")
+    worker(submit(2), 0, "hit")
+    hybrid, _ = worker(submit(2), 1, "miss", profile="hybrid")
+    hybrid_hit, _ = worker(submit(2), 0, "hit", profile="hybrid")
+    assert without_ids(hybrid) == without_ids(hybrid_hit)
+    worker(submit(2), 1, "miss", model_revision="new-model-revision")
+    degraded, _ = worker(submit(2), 1, "miss", allow_hybrid=True, degraded=True)
+    assert degraded["frozen"]["status"] == "degraded"
+    restored, _ = worker(submit(2), 1, "miss", allow_hybrid=True)
+    assert restored["frozen"]["profile"] == "hybrid_graph"
+    worker(submit(2), 0, "hit", allow_hybrid=True)
+
+    # Исторический follow-up сохраняет исходную версию и generation.
+    with f.sessions.begin() as db:
+        original = db.get(AnalysisRun, f.run_id)
+        idea_version = original.idea_version_id
+        generation = uuid4()
+        db.add(IndexGeneration(id=generation, config_versions_json={}))
+        db.flush()
+        db.get(IndexCatalog, 1).current_generation_id = generation
+        for mapping in f.mappings.values():
+            db.add(IndexMember(
+                generation_id=generation, document_id=UUID(mapping["document_id"]),
+                revision_id=UUID(mapping["revision_id"]),
+            ))
+    follow_id = submit(2, source=f.run_id, content="Explain source one")
+    follow, _ = worker(follow_id, 0, None)
+    assert first == follow
+    with f.sessions() as db:
+        row = db.get(AnalysisRun, follow_id)
+        assert row.idea_version_id == idea_version and row.index_generation_id == f.generation
+        assert row.coverage_json["historical"]
+    worker(submit(2), 1, "miss")
+    denied_id = submit(2, consent=False)
+    denied, log = invoke_worker()
+    assert denied["ranks"] == 0 and denied["reads"] == 0 and "stage_cache" not in log
+    with f.sessions() as db:
+        denied_run = db.get(AnalysisRun, denied_id)
+        assert denied_run.status == "failed" and denied_run.error_code == "GUARD_DENIED"
+        assert denied_run.evidence_snapshot_json is None
+    with socket.socket() as unavailable:
+        unavailable.bind(("127.0.0.1", 0))
+        port = unavailable.getsockname()[1]
+        fallback, _ = worker(submit(2), 1, "unavailable", redis_url=f"redis://127.0.0.1:{port}/0")
+    assert fallback["frozen"]["references"] == first["frozen"]["references"]
+
+    # Изоляция владельца и чата, включая API и физическую очистку.
+    stranger, other_chat, stranger_chat = uuid4(), uuid4(), uuid4()
+    with f.sessions.begin() as db:
+        db.add(User(
+            id=stranger, email_normalized=f"{stranger}@example.test",
+            password_hash=HASHER.hash(password),
+        ))
+        db.flush()
+        db.add_all([
+            Conversation(id=other_chat, owner_user_id=f.owner),
+            Conversation(id=stranger_chat, owner_user_id=stranger),
+        ])
+    worker(submit(0, chat=other_chat), 1, "miss")
+    worker(submit(0, owner=stranger, chat=stranger_chat), 1, "miss")
+    assert api("GET", path, owner=stranger)["status"] == 404
+    assert api("DELETE", f"/api/v1/conversations/{f.conversation}")["status"] == 204
+    assert not keys() and keys(f.owner, other_chat) and keys(stranger, stranger_chat)
+    assert api("GET", path)["status"] == 404
+    assert cache.invalidate_conversation(f.owner, other_chat)
+    assert cache.invalidate_conversation(stranger, stranger_chat)
+    redis.close()
+
+
+@postgres_only
+@pytest.mark.skipif(not os.getenv("TEST_REDIS_URL"), reason="no Redis test DB")
+def test_frozen_cache_late_write_after_chat_deletion(frozen_agent, monkeypatch):
+    from contextlib import contextmanager
+
+    from redis import Redis
+
+    from app.services import guarded_run
+    from app.services.conversations import ConversationService
+    from app.services.memory_cache import build_stage_cache, conversation_write_guard
+    from app.storage.models import RunEvidence
+
+    f = frozen_agent
+    cache = build_stage_cache(os.environ["TEST_REDIS_URL"], str(uuid4()))
+    client = Redis.from_url(os.environ["TEST_REDIS_URL"])
+    writes = []
+
+    @contextmanager
+    def delete_before_write(sessions, owner, chat, *, missing_error):
+        # Удаление после authorize(), но перед захватом блокировки записи.
+        with sessions.begin() as db:
+            ConversationService(db).delete(owner, chat)
+        assert cache.invalidate_conversation(owner, chat)
+        client.delete(cache._epoch_key(owner, chat))
+        writes.append(True)
+        with conversation_write_guard(sessions, owner, chat, missing_error=missing_error):
+            yield
+
+    monkeypatch.setattr(guarded_run, "conversation_write_guard", delete_before_write)
+    bodies = []
+    asyncio.run(_run_guarded(
+        f, lambda req: _groq_fixture_response(req, bodies), stage_cache=cache,
+    ))
+    assert writes and f.state.ranks == 1 and len(bodies) == 1
+    assert not list(client.scan_iter(match=(
+        f"stage:v3:retrieval:{cache.cache.tenant_scope(f.owner)}:"
+        f"{cache._chat_scope(f.conversation)}:*"
+    )))
+    with f.sessions() as db:
+        assert db.get(AnalysisRun, f.run_id) is None
+        assert db.query(RunEvidence).filter_by(run_id=f.run_id).count() == 0
+    client.close()
 
 
 @postgres_only

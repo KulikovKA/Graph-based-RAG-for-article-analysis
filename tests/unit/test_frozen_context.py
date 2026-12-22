@@ -7,12 +7,21 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.frozen.index import GENERATION
-from app.frozen.packing import pack, references
+from app.frozen.packing import context, pack, references
 from app.integrations.redis_cache import RedisCache
 from app.scv2.kernel import digest
 from app.services.evidence_pack import EvidencePack
-from app.services.frozen_context import FrozenContext, bind, cache_identity, pieces, text_hash
+from app.services.frozen_context import (
+    FrozenContext,
+    bind,
+    cache_identity,
+    cache_payload,
+    pieces,
+    restore_candidates,
+    text_hash,
+)
 from app.services.memory_cache import ScopedStageCache
+from app.storage.models import DocumentRevision, IndexMember
 
 
 class Tokens:
@@ -95,6 +104,40 @@ def test_identity():
         )
         == 8
     )
+
+
+def test_cached_references_preserve_exact_top20_and_require_generation_membership():
+    generation = uuid4()
+    members, revisions, mappings, rows = {}, {}, {}, []
+    for i in range(25):
+        did = f"W{i}"
+        doc, rev = uuid4(), uuid4()
+        text = f"Public abstract {i} " + "word " * 800
+        abstract = {"sections": [{"name": "abstract", "text": text}]}
+        members[(generation, doc)] = SimpleNamespace(revision_id=rev)
+        revisions[rev] = SimpleNamespace(
+            document_id=doc, normalized_json=abstract, content_hash=digest(abstract),
+        )
+        mappings[did] = dict(document_id=str(doc), revision_id=str(rev))
+        rows.append(dict(row(did, text), id=did))
+    result = dict(
+        generation=str(generation), requested="hybrid", profile="hybrid",
+        status="ok", graph_failure=None, translation={"profile": "EN_BYPASS", "text": "private"},
+        channels={"bm25": rows, "dense": rows}, rrf=rows, mapping=mappings, trace={},
+    )
+    payload = cache_payload(result)
+    assert payload["candidate_count"] == 25 and len(payload["rrf"]) == 20
+    assert all("text" not in candidate for candidate in payload["rrf"])
+    assert payload["translation"] == {"profile": "EN_BYPASS"}
+    session = SimpleNamespace(
+        get=lambda model, key: {IndexMember: members, DocumentRevision: revisions}[model].get(key)
+    )
+    assert context(restore_candidates(session, generation, payload), Tokens()) == context(
+        result, Tokens()
+    )
+    members.pop(next(iter(members)))
+    with pytest.raises(ValueError, match="generation"):
+        restore_candidates(session, generation, payload)
 
 
 def chunk(text, start, stop, rev):

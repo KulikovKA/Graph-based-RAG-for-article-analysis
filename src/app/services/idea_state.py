@@ -29,6 +29,7 @@ from app.domain.planner import (
     requires_retrieval,
     state_hash,
 )
+from app.services.memory import MemoryService
 from app.storage.jobs import JobRepository
 from app.storage.models import AnalysisRun, Conversation, Idea, IdeaVersion, RunEvidence, utcnow
 from app.storage.repositories import OwnedRepository, VersionConflict
@@ -253,15 +254,18 @@ class IdeaStateService:
             run.id, owner_id=run.owner_user_id
         ):
             raise VersionConflict("SNAPSHOT_ALREADY_EXISTS")
-        snapshot = copy.deepcopy(source.evidence_snapshot_json)
+        history = MemoryService(self.session).historical(
+            run.owner_user_id, run.conversation_id, source.id,
+        )
+        snapshot = history.snapshot
         if isinstance(snapshot, dict):
             graph = snapshot.get("graph_projection")
             if isinstance(graph, dict) and graph.get("run_id") == str(source.id):
                 graph["run_id"] = str(run.id)
         run.evidence_snapshot_json = snapshot
-        run.index_generation_id = source.index_generation_id
+        run.index_generation_id = history.generation_id
         run.coverage_json = {**copy.deepcopy(source.coverage_json), "historical": historical}
-        for item in self.repo.evidence(source.id, owner_id=run.owner_user_id):
+        for item in history.evidence:
             values = {
                 column.name: getattr(item, column.name)
                 for column in RunEvidence.__table__.columns

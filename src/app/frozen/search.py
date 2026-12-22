@@ -208,6 +208,59 @@ class FrozenSearch:
         return translate(question, language, docker=self.docker, degraded=self.degraded_a0)
 
     @contextmanager
+    def reader(
+        self, profile: str, expected_generation: UUID | None = None,
+    ) -> Iterator[tuple[UUID, Any]]:
+        if profile not in ("hybrid", "hybrid_graph"):
+            raise ValueError("Неизвестный профиль")
+        with self.lock, self.storage.reader() as (generation, session):
+            if expected_generation is not None and generation != expected_generation:
+                raise ValueError("Ожидалась другая generation")
+            if self.initial_only and str(generation) != GENERATION:
+                raise ValueError("Ожидается staged Corpus200")
+            yield generation, session
+
+    def rank(
+        self, session: Any, generation: UUID, mt: dict[str, Any],
+        profile: str, *, allow_hybrid: bool,
+    ) -> dict[str, Any]:
+        """Ранжирование под удерживаемой блокировкой reader."""
+        text = mt["text"]
+        if self.index is None or generation != self.loaded_generation:
+            self.index = Corpus(session, self.storage.vectors)
+            self.linker = None
+            self.loaded_generation = generation
+        index = self.index
+        dense = ranked(index.chunks, index.matrix @ self.cpu.embed([text])[0], dense=True)
+        actual = profile
+        reason = None
+        trace: dict[str, Any] = {}
+        if profile == "hybrid_graph":
+            try:
+                first, trace = self._graph(text, session)
+            except GraphUnavailable as exc:
+                if not allow_hybrid:
+                    raise
+                actual, reason = "hybrid", str(exc)
+        if actual == "hybrid":
+            first = ranked(index.chunks, index.lexical.scores(text), dense=False)
+        weight = 0.25 if actual == "hybrid_graph" else 1.0
+        (rows,) = fuse_batch([first, dense], [(30, (weight, 1.0))], len(index.docs))
+        channels = {"graph" if actual == "hybrid_graph" else "bm25": first, "dense": dense}
+        return dict(
+            generation=str(generation),
+            requested=profile,
+            profile=actual,
+            status="degraded" if reason else "ok",
+            graph_failure=reason,
+            translation=mt,
+            channels=channels,
+            trace=trace,
+            rrf=rows,
+            mapping={row["document_id"]: index.mapping(row["document_id"]) for row in rows},
+        )
+
+    @contextmanager
     def operation(
         self,
         question: str,
@@ -217,48 +270,6 @@ class FrozenSearch:
         allow_hybrid: bool = False,
         expected_generation: UUID | None = None,
     ) -> Iterator[tuple[Any, dict[str, Any]]]:
-        if profile not in ("hybrid", "hybrid_graph"):
-            raise ValueError("Неизвестный профиль")
-        with self.lock, self.storage.reader() as (generation, session):
-            if expected_generation is not None and generation != expected_generation:
-                raise ValueError("Ожидалась другая generation")
-            if self.initial_only and str(generation) != GENERATION:
-                raise ValueError("Ожидается staged Corpus200")
+        with self.reader(profile, expected_generation) as (generation, session):
             mt = self.translation(question, language)
-            text = mt["text"]
-            if self.index is None or generation != self.loaded_generation:
-                self.index = Corpus(session, self.storage.vectors)
-                self.linker = None
-                self.loaded_generation = generation
-            index = self.index
-            dense = ranked(index.chunks, index.matrix @ self.cpu.embed([text])[0], dense=True)
-            actual = profile
-            reason = None
-            trace: dict[str, Any] = {}
-            if profile == "hybrid_graph":
-                try:
-                    first, trace = self._graph(text, session)
-                except GraphUnavailable as exc:
-                    if not allow_hybrid:
-                        raise
-                    actual, reason = "hybrid", str(exc)
-            if actual == "hybrid":
-                first = ranked(index.chunks, index.lexical.scores(text), dense=False)
-            weight = 0.25 if actual == "hybrid_graph" else 1.0
-            (rows,) = fuse_batch([first, dense], [(30, (weight, 1.0))], len(index.docs))
-            channels = {"graph" if actual == "hybrid_graph" else "bm25": first, "dense": dense}
-            yield (
-                session,
-                dict(
-                    generation=str(generation),
-                    requested=profile,
-                    profile=actual,
-                    status="degraded" if reason else "ok",
-                    graph_failure=reason,
-                    translation=mt,
-                    channels=channels,
-                    trace=trace,
-                    rrf=rows,
-                    mapping={row["document_id"]: index.mapping(row["document_id"]) for row in rows},
-                ),
-            )
+            yield session, self.rank(session, generation, mt, profile, allow_hybrid=allow_hybrid)
