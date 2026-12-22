@@ -45,7 +45,7 @@ Planner работает асинхронно. `base_idea_version_id`, query, re
 |---|---|
 | pending → running | Захват job lease с новым fencing token |
 | running → pending | Только ограниченный retry транзиентного сбоя/истёкшего lease; сохраняются immutable inputs и уже применённый patch |
-| pending/running → cancelled | CAS по нетерминальному status и cancel request; результат не публикуется |
+| pending/running → cancelled | Под блокировками job → run: при отсутствии действующей аренды API сразу фиксирует cancelled и terminal event. При действующей аренде отмена фиксирует cancel request, завершает текущий fenced worker. Истёкшая аренда допускает повторную отмену через API. Результат не публикуется |
 | running → completed | Проверенные AnswerV1 + snapshot + outcome и terminal events сохранены одной транзакцией |
 | pending/running → failed | Исчерпан retry, version conflict, обязательная dependency недоступна или safe fallback невалиден |
 

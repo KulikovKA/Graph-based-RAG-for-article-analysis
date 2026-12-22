@@ -51,12 +51,16 @@ export function RunView({
   state,
   connection = 'closed',
   onCancel,
+  cancelBusy = false,
+  cancelRequested = false,
   onCitation,
   onShowAll,
 }: {
   state: RunState;
   connection?: Connection;
   onCancel?: () => void;
+  cancelBusy?: boolean;
+  cancelRequested?: boolean;
   onCitation: (id: string) => void;
   onShowAll?: () => void;
 }) {
@@ -141,18 +145,26 @@ export function RunView({
       {!terminal(run) && (
         <div className="progress-card" aria-live="polite">
           <div className="progress-top">
-            <span className="status-dot" />
+            <span className={run.status === 'pending' || cancelRequested ? 'status-dot waiting' : 'status-dot'} />
             <strong>
-              {state.verified
-                ? 'Результат проверен — получаем ответ'
-                : (stages[run.stage] ?? 'Анализ продолжается')}
+              {cancelRequested
+                ? 'Отмена запрошена'
+                : run.status === 'pending'
+                  ? 'Ожидает обработчика'
+                  : state.verified
+                    ? 'Результат проверен — получаем ответ'
+                    : (stages[run.stage] ?? 'Анализ продолжается')}
             </strong>
             <span className="elapsed">
               {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
             </span>
           </div>
           <p>
-            Поиск и проверка могут занять несколько минут. Результат появится после проверки цитат.
+            {cancelRequested
+              ? 'Ожидаем подтверждения отмены. Если обработчик не отвечает, повторите отмену.'
+              : run.status === 'pending'
+                ? 'Запрос в очереди. Анализ начнётся, когда обработчик станет доступен. Можно отменить запрос.'
+                : 'Поиск и проверка могут занять несколько минут. Результат появится после проверки цитат.'}
           </p>
           {counts.length > 0 && (
             <div className="counts">
@@ -173,8 +185,8 @@ export function RunView({
                   : 'Статусы обновляются автоматически'}
             </span>
             {onCancel && (
-              <button className="text-button" onClick={onCancel}>
-                Отменить анализ
+              <button className="text-button" onClick={onCancel} disabled={cancelBusy}>
+                {cancelBusy ? 'Отменяем…' : 'Отменить анализ'}
               </button>
             )}
           </div>

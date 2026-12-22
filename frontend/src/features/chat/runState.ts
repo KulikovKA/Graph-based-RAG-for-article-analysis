@@ -74,6 +74,7 @@ export function applyEvent(state: RunState, type: string, event: Envelope): RunS
     next.run = {
       ...state.run,
       progress,
+      status: type === 'run_requeued' || progress.stage === 'accepted' ? 'pending' : 'running',
       stage: progress.stage,
       idea_version_id:
         typeof p.idea_version_id === 'string' ? p.idea_version_id : state.run.idea_version_id,

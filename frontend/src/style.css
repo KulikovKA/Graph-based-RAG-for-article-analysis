@@ -601,6 +601,10 @@ svg {
   background: #91ad60;
   box-shadow: 0 0 0 4px #e8efdc;
 }
+.status-dot.waiting {
+  background: #b69a62;
+  box-shadow: 0 0 0 4px #f4eddd;
+}
 .elapsed {
   margin-left: auto;
   font-size: 11px;

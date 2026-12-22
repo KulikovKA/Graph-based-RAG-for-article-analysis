@@ -38,12 +38,18 @@ class JobRepository:
         if duration <= timedelta(0):
             raise ValueError("lease duration must be positive")
         job = self.session.scalar(
-            select(AnalysisJob).where(AnalysisJob.run_id == run_id).with_for_update()
+            select(AnalysisJob)
+            .where(AnalysisJob.run_id == run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if job is None:
             return None
         run = self.session.scalar(
-            select(AnalysisRun).where(AnalysisRun.id == run_id).with_for_update()
+            select(AnalysisRun)
+            .where(AnalysisRun.id == run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         assert run is not None
         now = self._now()
@@ -75,40 +81,22 @@ class JobRepository:
             )
             .order_by(AnalysisJob.next_attempt_at, AnalysisRun.created_at, AnalysisJob.run_id)
             .with_for_update(of=AnalysisJob, skip_locked=True)
+            .execution_options(populate_existing=True)
             .limit(1)
         )
         if job is None:
             return None
         run = self.session.scalar(
-            select(AnalysisRun).where(AnalysisRun.id == job.run_id).with_for_update()
+            select(AnalysisRun)
+            .where(AnalysisRun.id == job.run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if run is None or run.status not in ("pending", "running"):
             return None
         now = self._now()
         if run.cancel_requested_at is not None:
-            run.status = "cancelled"
-            run.stage = "cancelled"
-            run.completed_at = now
-            job.lease_owner = None
-            job.lease_until = None
-            job.heartbeat_at = now
-            from app.services.run_events import add_event
-
-            add_event(
-                self.session,
-                run,
-                "cancelled",
-                {
-                    "schema_version": 1,
-                    "run": {
-                        "id": str(run.id),
-                        "status": run.status,
-                        "stage": run.stage,
-                        "error_code": None,
-                    },
-                },
-            )
-            self.session.flush()
+            self._cancel_locked(job, run, now)
             return None
         job.lease_token += 1
         job.attempts += 1
@@ -399,12 +387,18 @@ class JobRepository:
     def finish_cancelled(self, run_id: UUID, *, worker: str, token: int) -> bool:
         """Finish only the current lease after a durable user cancel request."""
         job = self.session.scalar(
-            select(AnalysisJob).where(AnalysisJob.run_id == run_id).with_for_update()
+            select(AnalysisJob)
+            .where(AnalysisJob.run_id == run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if job is None:
             return False
         run = self.session.scalar(
-            select(AnalysisRun).where(AnalysisRun.id == run_id).with_for_update()
+            select(AnalysisRun)
+            .where(AnalysisRun.id == run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         now = self._now()
         if (
@@ -417,6 +411,10 @@ class JobRepository:
             or job.lease_until <= now
         ):
             return False
+        self._cancel_locked(job, run, now)
+        return True
+
+    def _cancel_locked(self, job: AnalysisJob, run: AnalysisRun, now: datetime) -> None:
         run.status = "cancelled"
         run.stage = "cancelled"
         run.completed_at = now
@@ -432,12 +430,14 @@ class JobRepository:
             {"schema_version": 1, "run": run_snapshot(run)},
         )
         self.session.flush()
-        return True
 
     def request_cancel(self, run_id: UUID, *, owner_id: UUID) -> bool:
         # Порядок блокировок совпадает с захватом и завершением, исключая гонку отмены и публикации.
         job = self.session.scalar(
-            select(AnalysisJob).where(AnalysisJob.run_id == run_id).with_for_update()
+            select(AnalysisJob)
+            .where(AnalysisJob.run_id == run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if job is None:
             return False
@@ -445,11 +445,17 @@ class JobRepository:
             select(AnalysisRun)
             .where(AnalysisRun.id == run_id, AnalysisRun.owner_user_id == owner_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if run is None or run.status not in ("pending", "running"):
             return False
-        run.cancel_requested_at = self._now()
-        self.session.flush()
+        now = self._now()
+        if run.cancel_requested_at is None:
+            run.cancel_requested_at = now
+        if job.lease_until is None or job.lease_until <= now:
+            self._cancel_locked(job, run, now)
+        else:
+            self.session.flush()
         return True
 
 

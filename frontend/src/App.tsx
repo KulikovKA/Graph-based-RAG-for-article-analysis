@@ -120,6 +120,7 @@ export default function App() {
   const [evidence, setEvidence] = useState<Evidence | null>(null),
     [evidenceLoading, setEvidenceLoading] = useState(false);
   const [cancelBusy, setCancelBusy] = useState(false);
+  const [cancelRequestedRun, setCancelRequestedRun] = useState<string | null>(null);
   const [mode, setMode] = useState<'assistant' | 'explorer'>('assistant');
   const [preparedContext, setPreparedContext] = useState<PreparedExplorerContext | null>(null);
   const { state, connection } = useRun(initialRun);
@@ -157,6 +158,7 @@ export default function App() {
       setEvidence(null);
       setEvidenceLoading(false);
       setCancelBusy(false);
+      setCancelRequestedRun(null);
       setError('');
       setCursor(null);
       setBusy(false);
@@ -194,7 +196,7 @@ export default function App() {
   }, [session, refreshList]);
   useEffect(() => {
     if (!state) return;
-    if (state.run.status === 'completed' && selected) {
+    if (terminal(state.run) && selected) {
       const id = selected;
       setRuns((value) => ({ ...value, [state.run.id]: state.run }));
       const gen = generation.current;
@@ -223,6 +225,7 @@ export default function App() {
     setEvidence(null);
     setEvidenceLoading(false);
     setCancelBusy(false);
+    setCancelRequestedRun(null);
     setFollowup(null);
     setError('');
     setNavOpen(false);
@@ -377,20 +380,26 @@ export default function App() {
     composer.current?.scrollIntoView({ block: 'center' });
   }
   async function cancel() {
-    if (!currentRun) return;
+    if (!currentRun || cancelBusy) return;
     const gen = generation.current;
+    const id = currentRun.id;
     setCancelBusy(true);
     setError('');
     try {
-      const result = await api.cancel(currentRun.id);
-      if (result.status === 'completed') {
-        const saved = await api.run(currentRun.id);
-        if (gen === generation.current) setInitialRun(saved);
+      const result = await api.cancel(id);
+      if (gen !== generation.current) return;
+      if (result.cancel_requested) setCancelRequestedRun(id);
+      if (['completed', 'failed', 'cancelled'].includes(result.status)) {
+        const saved = await api.run(id);
+        if (gen === generation.current) {
+          setInitialRun((previous) => previous?.id === id ? saved : previous);
+          setRuns((previous) => ({ ...previous, [id]: saved }));
+        }
       }
     } catch (cause) {
-      setError(errorMessage(cause));
+      if (gen === generation.current) setError(errorMessage(cause));
     } finally {
-      setCancelBusy(false);
+      if (gen === generation.current) setCancelBusy(false);
     }
   }
   async function showAll() {
@@ -594,10 +603,12 @@ export default function App() {
                             connection={runState.run.id === state?.run.id ? connection : 'closed'}
                             onCitation={(id) => void citation(runState.run, id)}
                             onCancel={
-                              !terminal(runState.run) && !cancelBusy
+                              !terminal(runState.run) && runState.run.id === currentRun?.id
                                 ? () => void cancel()
                                 : undefined
                             }
+                            cancelBusy={cancelBusy}
+                            cancelRequested={cancelRequestedRun === runState.run.id}
                             onShowAll={() => void showAll()}
                           />
                         ) : (

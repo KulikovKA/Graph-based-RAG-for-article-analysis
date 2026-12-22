@@ -22,7 +22,7 @@ JSON UTF-8, даты ISO 8601 UTC, собственные IDs — UUID. Session 
 | `GET /api/v1/runs/{id}` | — | RunV1 |
 | `GET /api/v1/runs/{id}/shared-concepts` | session cookie владельца | 200 с закреплённым профилем Shared Concepts V2 и пятью путями максимум. 404 при отсутствии снимка |
 | `GET /api/v1/runs/{id}/events` | `Last-Event-ID?` | `text/event-stream` |
-| `POST /api/v1/runs/{id}/cancel` | CSRF header | 202 `{status,cancel_requested:true}`; уже terminal → 200 текущий status |
+| `POST /api/v1/runs/{id}/cancel` | CSRF header | 202 `{status,cancel_requested:true}`; без действующей аренды `status=cancelled` и полный terminal SSE snapshot фиксируются сразу; с действующей арендой отмену подтверждает текущий worker. Уже terminal → 200 текущий status, `cancel_requested:false`. Чужой run → 404 |
 | `GET /api/v1/runs/{id}/external-consent` | session cookie | 200 `{notice_version,granted}`, текущее состояние согласия владельца |
 | `POST /api/v1/runs/{id}/external-consent` | `{notice_version:"groq_context_v1"}`, Origin и CSRF | 200 `{notice_version,granted:true}`; иные поля и версии → 422 |
 | `DELETE /api/v1/runs/{id}/external-consent` | Origin и CSRF | 204, идемпотентный отзыв |

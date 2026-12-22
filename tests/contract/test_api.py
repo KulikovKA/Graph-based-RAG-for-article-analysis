@@ -389,6 +389,7 @@ def test_queue_unavailable_and_active_cancel(api) -> None:  # type: ignore[no-un
     conversation, run = accepted(alice)
     response = alice.post(f"/api/v1/runs/{run}/cancel")
     assert response.status_code == 202 and response.json()["cancel_requested"]
+    assert response.json()["status"] == "cancelled"
 
     def unavailable() -> None:
         raise SQLAlchemyError("PRIVATE_DATABASE_SENTINEL")
@@ -402,6 +403,38 @@ def test_queue_unavailable_and_active_cancel(api) -> None:  # type: ignore[no-un
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "QUEUE_UNAVAILABLE"
     assert "PRIVATE_DATABASE_SENTINEL" not in response.text
+
+
+@postgres
+def test_cancel_without_worker_is_terminal_and_replayable(api) -> None:  # type: ignore[no-untyped-def]
+    _, _, alice, bob = api
+    conversation, run = accepted(alice)
+    path = f"/api/v1/runs/{run}"
+    assert bob.post(f"{path}/cancel").status_code == 404
+    assert alice.get(path).json()["status"] == "pending"
+    response = alice.post(f"{path}/cancel")
+    assert response.status_code == 202
+    assert response.json() == {"status": "cancelled", "cancel_requested": True}
+    snapshot = alice.get(path).json()
+    assert snapshot["status"] == snapshot["stage"] == "cancelled"
+    assert snapshot["completed_at"] and snapshot["answer"] is None
+    repeated = alice.post(f"{path}/cancel")
+    assert repeated.status_code == 200
+    assert repeated.json() == {"status": "cancelled", "cancel_requested": False}
+    assert alice.get(path).json() == snapshot
+    replay = alice.get(f"{path}/events")
+    assert replay.status_code == 200 and replay.text.count("event: cancelled") == 1
+    frames = [
+        json.loads(line[6:]) for line in replay.text.splitlines() if line.startswith("data: ")
+    ]
+    assert frames[-1]["payload"]["run"] == snapshot
+    assert alice.get(f"{path}/events", headers={"Last-Event-ID": str(frames[-1]["seq"])}).text == ""
+    assert bob.get(f"{path}/events").status_code == 404
+    assert alice.post(
+        f"/api/v1/conversations/{conversation}/messages",
+        headers={"Idempotency-Key": str(uuid4())},
+        json={"content": "Новый запрос", "expected_idea_version": 0, "analyze": True},
+    ).status_code == 202
 
 
 @postgres

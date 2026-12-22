@@ -3,8 +3,10 @@
 import asyncio
 import hashlib
 import os
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from threading import Event
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import uuid4
@@ -1339,6 +1341,90 @@ def test_cancel_request_wins_against_running_lease_and_pending_claim(engine, sav
         )
         run = session.get(AnalysisRun, pending_id)
         assert run is not None and run.status == "cancelled"
+
+
+@postgres_only
+@pytest.mark.parametrize("first", ["claim", "cancel"])
+def test_cancel_claim_race(engine, saved, first) -> None:  # type: ignore[no-untyped-def]
+    from sqlalchemy import select
+
+    from app.storage.models import RunEvent
+
+    owner, _, _, run_id = saved
+    duration = timedelta(seconds=30)
+    started = Event()
+
+    def competing_operation() -> bool:
+        with Session(engine) as db, db.begin():
+            # Имитирует предварительное чтение run маршрутом API до блокировки job.
+            cached = db.get(AnalysisRun, run_id)
+            assert cached is not None and cached.status == "pending"
+            started.set()
+            repo = JobRepository(db)
+            if first == "claim":
+                return repo.request_cancel(run_id, owner_id=owner)
+            return repo.claim(run_id, worker="other", duration=duration) is not None
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with Session(engine) as db, db.begin():
+            repo = JobRepository(db)
+            token = None
+            if first == "claim":
+                token = repo.claim(run_id, worker="first", duration=duration)
+                assert token is not None
+            else:
+                assert repo.request_cancel(run_id, owner_id=owner)
+            other = pool.submit(competing_operation)
+            assert started.wait(5)
+        assert other.result(timeout=5) == (first == "claim")
+
+    with Session(engine) as db, db.begin():
+        repo = JobRepository(db)
+        run = db.get(AnalysisRun, run_id)
+        assert run is not None and run.cancel_requested_at is not None
+        if token is not None:
+            assert run.status == "running"
+            requested_at = run.cancel_requested_at
+            assert repo.request_cancel(run_id, owner_id=owner)
+            assert run.cancel_requested_at == requested_at
+            assert not repo.heartbeat(run_id, worker="first", token=token, duration=duration)
+            assert repo.finish_cancelled(run_id, worker="first", token=token)
+        assert run.status == "cancelled"
+        assert not repo.request_cancel(run_id, owner_id=owner)
+        events = list(db.scalars(select(RunEvent).where(
+            RunEvent.run_id == run_id, RunEvent.is_terminal.is_(True)
+        )))
+        assert len(events) == 1 and events[0].event_type == "cancelled"
+        assert events[0].payload_json["run"]["coverage"] == run.coverage_json
+
+
+@postgres_only
+@pytest.mark.parametrize("legacy_request", [False, True])
+def test_cancel_expired_lease(engine, saved, legacy_request) -> None:  # type: ignore[no-untyped-def]
+    from sqlalchemy import func, select
+
+    from app.storage.models import AnalysisJob
+
+    owner, _, _, run_id = saved
+    with Session(engine) as db, db.begin():
+        repo = JobRepository(db)
+        token = repo.claim(run_id, worker="expired", duration=timedelta(seconds=30))
+        assert token is not None
+        job = db.get(AnalysisJob, run_id)
+        run = db.get(AnalysisRun, run_id)
+        assert job is not None and run is not None
+        if legacy_request:
+            assert repo.request_cancel(run_id, owner_id=owner)
+        job.lease_until = db.scalar(select(func.statement_timestamp())) - timedelta(seconds=1)
+    with Session(engine) as db, db.begin():
+        repo = JobRepository(db)
+        assert repo.request_cancel(run_id, owner_id=owner)
+        run = db.get(AnalysisRun, run_id)
+        job = db.get(AnalysisJob, run_id)
+        assert run is not None and run.status == "cancelled"
+        assert job is not None and job.lease_until is None and job.lease_owner is None
+        assert not repo.finish_cancelled(run_id, worker="expired", token=token)
+        assert repo.claim_next(worker="replacement", duration=timedelta(seconds=30)) is None
 
 
 def test_validated_fallback_completes_and_invalid_fallback_is_rejected() -> None:

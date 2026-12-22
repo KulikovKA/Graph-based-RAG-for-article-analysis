@@ -35,6 +35,8 @@ const claim: Claim = {
   quotes: [{ evidence_id: EVIDENCE, start: 0, end: 6, text: 'Цитата' }],
 };
 type Mode =
+  | 'pending_cancel'
+  | 'active_cancel'
   | 'normal'
   | 'reconnect'
   | 'presentation'
@@ -53,6 +55,7 @@ async function setup(page: Page, mode: Mode = 'normal') {
   const runs: Record<string, Run> = {};
   let connection = 0;
   let nextRun = 1;
+  let cancels = 0;
   const makeRun = (id: string, historical = false): Run => ({
     id,
     status: 'pending',
@@ -226,12 +229,26 @@ async function setup(page: Page, mode: Mode = 'normal') {
         ], next_cursor: null, truncated: false,
       });
     if (path.endsWith('/cancel')) {
+      cancels++;
+      if (mode === 'pending_cancel' || mode === 'active_cancel') {
+        if (mode === 'active_cancel' && cancels === 1) return json(route, { status: 'running', cancel_requested: true }, 202);
+        runs[runId] = { ...run, status: 'cancelled', stage: 'cancelled', completed_at: NOW };
+        return json(route, { status: 'cancelled', cancel_requested: true }, 202);
+      }
       runs[runId] = final(run);
       return json(route, { status: 'completed', cancel_requested: false });
     }
     if (path.endsWith('/events')) {
       connection++;
       cursors.push(request.headers()['last-event-id'] ?? '');
+      if (mode === 'pending_cancel' || mode === 'active_cancel') {
+        if (run.status === 'cancelled') return route.fulfill({ contentType: 'text/event-stream', body: frame(run, 2, 'cancelled', { run }) });
+        if (mode === 'active_cancel') {
+          runs[runId] = { ...run, status: 'running', stage: 'planning' };
+          return route.fulfill({ contentType: 'text/event-stream', body: frame(run, 1, 'planning', { progress: { stage: 'planning', attempt: 1, phase: 'started', counts: {} } }) });
+        }
+        return route.fulfill({ contentType: 'text/event-stream', body: frame(run, 1, 'run_started', { progress: run.progress }) });
+      }
       if (mode === 'translation_error') {
         const failed: Run = {
           ...run,
@@ -307,7 +324,7 @@ async function setup(page: Page, mode: Mode = 'normal') {
     }
     return json(route, run);
   });
-  return { submitted, cursors };
+  return { submitted, cursors, cancelCount: () => cancels };
 }
 
 async function login(page: Page) {
@@ -453,4 +470,30 @@ test('logout clears private conversation state', async ({ page }, info) => {
   await page.getByRole('button', { name: 'Выйти', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Войти в пространство' })).toBeVisible();
   await expect(page.getByTestId('answer-text')).toHaveCount(0);
+});
+
+
+test('pending without worker cancels and unlocks composer', async ({ page }) => {
+  const fixture = await setup(page, 'pending_cancel');
+  await login(page);
+  await send(page);
+  await expect(page.getByText('Ожидает обработчика', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Отменить анализ' }).click();
+  await expect(page.getByText('Анализ отменён. Можно уточнить идею и начать новый запрос.')).toBeVisible();
+  expect(fixture.cancelCount()).toBe(1);
+  await send(page, 'second request');
+  await expect.poll(() => fixture.submitted.length).toBe(2);
+});
+
+test('active cancellation remains retryable until terminal', async ({ page }) => {
+  const fixture = await setup(page, 'active_cancel');
+  await login(page);
+  await send(page);
+  await expect(page.getByText('Уточняем признаки идеи', { exact: true })).toBeVisible();
+  const cancel = page.getByRole('button', { name: 'Отменить анализ' });
+  await cancel.click();
+  await expect(page.getByText('Отмена запрошена', { exact: true })).toBeVisible();
+  await cancel.click();
+  await expect(page.getByText(/Анализ отменён\./)).toBeVisible();
+  expect(fixture.cancelCount()).toBe(2);
 });
